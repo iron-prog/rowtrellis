@@ -15,10 +15,14 @@ from dataguard.db import build_engine, database_ready
 from dataguard.ingestion.parsers import read_bounded
 from dataguard.ingestion.service import ingest, init_dataset, report
 from dataguard.ingestion.types import MAX_MAPPING_BYTES, FeedMode, IngestionError, MappingSpec
+from dataguard.validation.contract import MAX_CONTRACT_BYTES, parse_contract
+from dataguard.validation.service import publish_contract, validate_submission, validation_report
 
 
 def _parser() -> argparse.ArgumentParser:
-    parser = argparse.ArgumentParser(prog="dataguard", description="Local supplier data ingestion")
+    parser = argparse.ArgumentParser(
+        prog="dataguard", description="Local supplier ingestion and validation"
+    )
     commands = parser.add_subparsers(dest="command", required=True)
     setup = commands.add_parser("init-dataset", help="Create or retrieve a local dataset")
     for name in (
@@ -39,6 +43,14 @@ def _parser() -> argparse.ArgumentParser:
     review.add_argument(
         "--include-values", action="store_true", help="Include private staged values"
     )
+    publish = commands.add_parser("publish-contract", help="Publish an immutable contract version")
+    publish.add_argument("--dataset-id", type=UUID, required=True)
+    publish.add_argument("--file", type=Path, required=True)
+    execute = commands.add_parser("validate", help="Evaluate a normalized submission")
+    execute.add_argument("--submission-id", type=UUID, required=True)
+    execute.add_argument("--contract-id", type=UUID, required=True)
+    result = commands.add_parser("validation-report", help="Retrieve a persisted validation report")
+    result.add_argument("--run-id", type=UUID, required=True)
     return parser
 
 
@@ -79,8 +91,21 @@ def main(argv: list[str] | None = None) -> int:
                         storage_root=settings.storage_dir,
                     )
                     result = report(conn, submission_id)
-                else:
+                elif args.command == "report":
                     result = report(conn, args.submission_id, include_values=args.include_values)
+                elif args.command == "publish-contract":
+                    try:
+                        contract = parse_contract(read_bounded(args.file, MAX_CONTRACT_BYTES))
+                    except (ValueError, RecursionError):
+                        raise IngestionError(
+                            "invalid_contract", "Contract must follow the documented schema"
+                        ) from None
+                    result = publish_contract(conn, args.dataset_id, contract)
+                elif args.command == "validate":
+                    run_id = validate_submission(conn, args.submission_id, args.contract_id)
+                    result = validation_report(conn, run_id)
+                else:
+                    result = validation_report(conn, args.run_id)
         finally:
             engine.dispose()
         print(json.dumps(result, indent=2, ensure_ascii=True))

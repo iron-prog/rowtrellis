@@ -1,0 +1,16 @@
+{
+  "schema_version": 1,
+  "fields": [
+    {"name": "sku", "kind": "string"},
+    {"name": "price", "kind": "decimal"},
+    {"name": "stock", "kind": "integer"},
+    {"name": "updated", "kind": "date"}
+  ],
+  "primary_key": ["sku"],
+  "rules": [
+    {"id": "sku-length", "kind": "length", "field": "sku", "minimum": 6, "maximum": 10},
+    {"id": "nonnegative-price", "kind": "range", "field": "price", "minimum": "0.00"},
+    {"id": "nonnegative-stock", "kind": "range", "field": "stock", "minimum": 0},
+    {"id": "high-stock", "kind": "range", "field": "stock", "maximum": 100, "severity": "warning"}
+  ]
+}

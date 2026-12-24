@@ -300,3 +300,28 @@ class NormalizedRecord(Base):
         CheckConstraint("jsonb_typeof(data) = 'object'", name="data_object"),
         CheckConstraint("jsonb_typeof(findings) = 'array'", name="findings_array"),
     )
+
+
+class ValidationSummary(Base):
+    """Versioned engine metadata and totals, including unretained findings."""
+
+    __tablename__ = "validation_summaries"
+    validation_run_id: Mapped[UUID] = mapped_column(
+        ForeignKey("validation_runs.id"), primary_key=True
+    )
+    engine_version: Mapped[str] = mapped_column(String(32), nullable=False)
+    contract_sha256: Mapped[str] = mapped_column(String(64), nullable=False)
+    error_count: Mapped[int] = mapped_column(BigInteger, nullable=False)
+    warning_count: Mapped[int] = mapped_column(BigInteger, nullable=False)
+    info_count: Mapped[int] = mapped_column(BigInteger, nullable=False)
+    stored_issue_count: Mapped[int] = mapped_column(BigInteger, nullable=False)
+    __table_args__ = (
+        CheckConstraint("length(engine_version) > 0", name="engine_version"),
+        CheckConstraint("contract_sha256 ~ '^[0-9a-f]{64}$'", name="contract_sha256"),
+        CheckConstraint(
+            "error_count >= 0 AND warning_count >= 0 AND info_count >= 0 "
+            "AND stored_issue_count >= 0 "
+            "AND stored_issue_count <= error_count + warning_count + info_count",
+            name="counts",
+        ),
+    )

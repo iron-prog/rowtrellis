@@ -110,3 +110,37 @@ def test_cli_errors_are_json(capsys):
     ):
         assert main(setup_args()) == 1
     assert "secret" not in capsys.readouterr().err
+
+
+def test_contract_validation_commands(tmp_path, capsys):
+    engine, dataset, contract, submission, run = MagicMock(), uuid4(), uuid4(), uuid4(), uuid4()
+    document = tmp_path / "contract.json"
+    document.write_text(
+        '{"schema_version":1,"fields":[{"name":"sku","kind":"string"}],"primary_key":["sku"]}'
+    )
+    args = ["publish-contract", "--dataset-id", str(dataset), "--file", str(document)]
+    with (
+        patch("dataguard.cli.build_engine", return_value=engine),
+        patch("dataguard.cli.database_ready", return_value=True),
+        patch(
+            "dataguard.cli.publish_contract", return_value={"contract_id": str(contract)}
+        ) as publish,
+        patch("dataguard.cli.validate_submission", return_value=run) as execute,
+        patch("dataguard.cli.validation_report", return_value={"outcome": "block"}) as report,
+    ):
+        assert main(args) == 0
+        assert json.loads(capsys.readouterr().out)["contract_id"] == str(contract)
+        assert publish.call_args.args[1] == dataset
+        assert (
+            main(["validate", "--submission-id", str(submission), "--contract-id", str(contract)])
+            == 0
+        )
+        assert execute.call_args.args[1:] == (submission, contract)
+        assert json.loads(capsys.readouterr().out)["outcome"] == "block"
+        assert main(["validation-report", "--run-id", str(run)]) == 0
+        assert report.call_args.args[1] == run
+        document.write_text('{"private":"DO_NOT_PRINT"}')
+        assert main(args) == 1
+        error = capsys.readouterr().err
+        assert json.loads(error)["error"] == "invalid_contract"
+        assert "DO_NOT_PRINT" not in error

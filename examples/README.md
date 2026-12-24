@@ -1,6 +1,8 @@
 # Synthetic example data
 
-- `supplier-inventory.csv`: four data rows, one blank line, one ignored column, and two conversion findings on source row 5. The negative stock is syntactically a valid integer; business rules in Phase 3 will determine whether it is acceptable.
+- `supplier-inventory.csv`: four data rows, one blank line, one ignored column, and two conversion findings on source row 5. The negative stock is syntactically a valid integer; the Phase 3 example contract rejects it as a business-rule violation.
 - `inventory-mapping.json`: explicit mapping from the supplier's column names to canonical identifiers and types.
+
+- `inventory-contract.json`: immutable versioned contract; validates SKU length, nonnegative price/stock and high-stock review threshold. The example produces three errors (two conversion failures and one negative-stock rule failure).
 
 Run the demo in the root README to stage these synthetic records. Never commit customer inputs.

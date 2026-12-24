@@ -1,9 +1,12 @@
 """Real PostgreSQL integration tests. The test DB must be dedicated and empty."""
 
 import os
+from concurrent.futures import ThreadPoolExecutor
 from datetime import UTC, datetime
 from pathlib import Path
-from uuid import uuid4
+from threading import Barrier
+from unittest.mock import patch
+from uuid import UUID, uuid4
 
 import openpyxl
 import pytest
@@ -11,7 +14,7 @@ from alembic import command
 from alembic.config import Config
 from fastapi.testclient import TestClient
 from pydantic import SecretStr
-from sqlalchemy import insert, inspect, select, text, update
+from sqlalchemy import delete, insert, inspect, select, text, update
 from sqlalchemy.engine import make_url
 from sqlalchemy.exc import IntegrityError
 
@@ -36,8 +39,11 @@ from dataguard.models import (
     Submission,
     Supplier,
     ValidationRun,
+    ValidationSummary,
     Workspace,
 )
+from dataguard.validation.contract import Contract
+from dataguard.validation.service import publish_contract, validate_submission, validation_report
 
 pytestmark = pytest.mark.postgres
 
@@ -606,3 +612,306 @@ def test_xlsx_staging_and_transaction_rollback(conn, tmp_path):
     assert result["findings"] == [
         {"source_row": 3, "fields": [{"field": "price", "code": "formula_not_supported"}]}
     ]
+
+
+def business_contract(*, severity="error", minimum=0):
+    return Contract.model_validate(
+        {
+            "schema_version": 1,
+            "fields": [
+                {"name": "sku", "kind": "string"},
+                {"name": "price", "kind": "decimal"},
+                {"name": "stock", "kind": "integer"},
+            ],
+            "primary_key": ["sku"],
+            "rules": [
+                {
+                    "id": "nonnegative",
+                    "kind": "range",
+                    "field": "stock",
+                    "minimum": minimum,
+                    "severity": severity,
+                },
+                {"id": "price", "kind": "range", "field": "price", "minimum": "0"},
+            ],
+        }
+    )
+
+
+def staged_inventory(conn, tmp_path, *, rows=b"0001,12.50,3\n0002,14.50,-1\n"):
+    ident = init_dataset(conn, **supplier_args())
+    path = tmp_path / "inventory.csv"
+    path.write_bytes(b"SKU,Price,Stock\n" + rows)
+    submission = ingest(
+        conn,
+        dataset_id=ident,
+        path=path,
+        mapping=mapping(),
+        feed_mode="full",
+        storage_root=tmp_path / "storage",
+    )
+    return ident, submission
+
+
+def test_contract_publication_versioning_immutability_and_audit(conn):
+    ident = init_dataset(conn, **supplier_args())
+    with pytest.raises(IngestionError, match="Dataset does not exist"):
+        publish_contract(conn, uuid4(), business_contract())
+    first = publish_contract(conn, ident, business_contract())
+    repeat = publish_contract(conn, ident, business_contract())
+    second = publish_contract(conn, ident, business_contract(severity="warning"))
+    assert first["version"] == 1 and first["created"]
+    assert repeat == first | {"created": False}
+    assert second["version"] == 2 and second["created"]
+    assert second["sha256"] != first["sha256"]
+    assert (
+        len(
+            conn.execute(
+                select(AuditEvent.id).where(AuditEvent.action == "contract_published")
+            ).all()
+        )
+        == 2
+    )
+    rejected(
+        conn,
+        lambda: conn.execute(
+            update(ContractVersion)
+            .where(ContractVersion.id == UUID(first["contract_id"]))
+            .values(rules={})
+        ),
+    )
+    rejected(
+        conn,
+        lambda: conn.execute(
+            delete(ContractVersion).where(ContractVersion.id == UUID(first["contract_id"]))
+        ),
+    )
+    assert (
+        conn.scalar(
+            select(ContractVersion.version).where(ContractVersion.id == UUID(first["contract_id"]))
+        )
+        == 1
+    )
+
+
+def test_persisted_validation_history_outcomes_and_privacy(conn, tmp_path):
+    ident, submission = staged_inventory(conn, tmp_path)
+    error = publish_contract(conn, ident, business_contract())
+    severity = {"error": "blocked", "warning": "review", "info": "ready"}
+    previous_reports = []
+    for level, state in severity.items():
+        published = publish_contract(conn, ident, business_contract(severity=level))
+        run_id = validate_submission(conn, submission, UUID(published["contract_id"]))
+        report_ = validation_report(conn, run_id)
+        expected_outcome = {"error": "block", "warning": "review", "info": "pass"}[level]
+        assert report_["outcome"] == expected_outcome
+        assert report_["counts"][level] == 1 and report_["issue_count"] == 1
+        assert report_["rows"] == 2 and report_["stored_issue_count"] == 1
+        assert report_["omitted_issue_count"] == 0
+        assert report_["contract_sha256"] == published["sha256"]
+        assert report_["findings"][0]["code"] == "out_of_range"
+        assert report_["findings"][0]["source_row"] == 3
+        assert "14.50" not in str(report_) and "0002" not in str(report_["findings"])
+        assert conn.scalar(select(Submission.status).where(Submission.id == submission)) == state
+        previous_reports.append((run_id, report_))
+    assert previous_reports[0][1]["contract_id"] == error["contract_id"]
+    for run_id, original in previous_reports:
+        assert validation_report(conn, run_id) == original
+    assert len(conn.execute(select(ValidationSummary.validation_run_id)).all()) == 3
+    assert len(conn.execute(select(Issue.id)).all()) == 3
+    assert (
+        len(conn.execute(select(AuditEvent.id).where(AuditEvent.action == "validated")).all()) == 3
+    )
+    assert conn.execute(select(Approval.id)).first() is None
+    assert conn.execute(select(Snapshot.id)).first() is None
+
+
+def test_normalization_errors_are_blocking_and_not_duplicated(conn, tmp_path):
+    ident, submission = staged_inventory(conn, tmp_path, rows=b"0001,PRIVATE_BAD_PRICE,3\n")
+    published = publish_contract(conn, ident, business_contract())
+    run_id = validate_submission(conn, submission, UUID(published["contract_id"]))
+    report_ = validation_report(conn, run_id)
+    assert report_["counts"]["error"] == 1
+    assert report_["outcome"] == "block"
+    assert report_["findings"][0]["conversion_code"] == "invalid_decimal"
+    assert "PRIVATE_BAD_PRICE" not in str(report_)
+
+
+def test_validation_scope_and_legacy_contract_guard(conn, tmp_path):
+    ident, submission = staged_inventory(conn, tmp_path)
+    old = dataset(conn, "legacy")
+    with pytest.raises(IngestionError, match="Submission does not exist"):
+        validate_submission(conn, uuid4(), old[2])
+    with pytest.raises(IngestionError, match="Contract does not exist"):
+        validate_submission(conn, submission, old[2])
+    with pytest.raises(IngestionError, match="unsupported format"):
+        validate_submission(conn, old[3], old[2])
+    new = publish_contract(conn, old[1], business_contract())
+    assert new["version"] == 2
+    with pytest.raises(IngestionError, match="no normalized batch"):
+        validate_submission(conn, old[3], UUID(new["contract_id"]))
+    published = publish_contract(conn, ident, business_contract())
+    conn.execute(update(Submission).where(Submission.id == submission).values(status="accepted"))
+    with pytest.raises(IngestionError, match="cannot be validated"):
+        validate_submission(conn, submission, UUID(published["contract_id"]))
+    conn.execute(update(Submission).where(Submission.id == submission).values(status="received"))
+    run_id = validate_submission(conn, submission, UUID(published["contract_id"]))
+    add(
+        conn,
+        Approval,
+        validation_run_id=run_id,
+        run_outcome="block",
+        decision="rejected",
+        actor="test-reviewer",
+    )
+    with pytest.raises(IngestionError, match="approval decision"):
+        validate_submission(conn, submission, UUID(published["contract_id"]))
+    with pytest.raises(IngestionError, match="report does not exist"):
+        validation_report(conn, uuid4())
+
+
+@pytest.mark.parametrize(
+    ("target", "values"),
+    [
+        ("batch", {"mapping": {}}),
+        ("batch", {"row_count": 25001}),
+        ("batch", {"row_count": 3}),
+        ("batch", {"row_count": 1}),
+        ("batch", {"issue_count": 1}),
+        ("record", {"data": {"sku": "0001", "price": "12.5"}}),
+        ("record", {"data": {"sku": "0001", "price": {"nested": True}, "stock": 3}}),
+        ("record", {"data": {"sku": None, "price": "12.50", "stock": 3}}),
+        ("record", {"findings": [{"field": "sku", "code": "invalid_decimal"}]}),
+        ("record", {"findings": [{"field": "unknown", "code": "invalid_decimal"}]}),
+        ("record", {"findings": [{"field": "sku", "code": "PRIVATE_VALUE"}]}),
+        ("record", {"findings": ["bad"]}),
+    ],
+)
+def test_corrupt_staging_fails_closed(conn, tmp_path, target, values):
+    ident, submission = staged_inventory(conn, tmp_path)
+    published = publish_contract(conn, ident, business_contract())
+    if target == "batch":
+        stmt = update(IngestionBatch).where(IngestionBatch.submission_id == submission)
+    else:
+        stmt = update(NormalizedRecord).where(
+            NormalizedRecord.submission_id == submission, NormalizedRecord.source_row == 2
+        )
+    conn.execute(stmt.values(**values))
+    with pytest.raises(IngestionError) as exc:
+        validate_submission(conn, submission, UUID(published["contract_id"]))
+    assert exc.value.code == "invalid_staging"
+    assert conn.execute(select(ValidationRun.id)).first() is None
+    assert conn.scalar(select(Submission.status).where(Submission.id == submission)) == "received"
+
+
+def test_validation_atomic_rollback_and_retry(conn, tmp_path):
+    ident, submission = staged_inventory(conn, tmp_path)
+    published = publish_contract(conn, ident, business_contract())
+    with (
+        pytest.raises(RuntimeError, match="simulated failure"),
+        conn.begin_nested(),
+        patch("dataguard.validation.service.audit", side_effect=RuntimeError("simulated failure")),
+    ):
+        validate_submission(conn, submission, UUID(published["contract_id"]))
+    assert conn.scalar(select(Submission.status).where(Submission.id == submission)) == "received"
+    assert conn.execute(select(ValidationRun.id)).first() is None
+    assert conn.execute(select(ValidationSummary.validation_run_id)).first() is None
+    assert conn.execute(select(Issue.id)).first() is None
+    run_id = validate_submission(conn, submission, UUID(published["contract_id"]))
+    assert validation_report(conn, run_id)["outcome"] == "block"
+
+
+def test_report_cap_persists_totals_and_detects_missing_issues(conn, tmp_path, monkeypatch):
+    ident, submission = staged_inventory(conn, tmp_path, rows=b"0001,12.50,-1\n0002,14.50,-2\n")
+    published = publish_contract(conn, ident, business_contract())
+    monkeypatch.setattr("dataguard.validation.engine.MAX_STORED_ISSUES", 1)
+    run_id = validate_submission(conn, submission, UUID(published["contract_id"]))
+    result = validation_report(conn, run_id)
+    assert result["issue_count"] == 2 and result["stored_issue_count"] == 1
+    assert result["omitted_issue_count"] == 1
+    rejected(
+        conn,
+        lambda: conn.execute(
+            update(ValidationSummary)
+            .where(ValidationSummary.validation_run_id == run_id)
+            .values(stored_issue_count=3)
+        ),
+    )
+    conn.execute(delete(Issue).where(Issue.validation_run_id == run_id))
+    with pytest.raises(IngestionError, match="Stored finding count"):
+        validation_report(conn, run_id)
+
+
+def test_phase3_migration_preserves_phase2_data_and_legacy_runs(pg, tmp_path):
+    engine, cfg, _ = pg
+    command.downgrade(cfg, "20261224_0002")
+    assert "validation_summaries" not in inspect(engine).get_table_names()
+    with engine.begin() as conn:
+        ident, submission = staged_inventory(conn, tmp_path)
+        legacy = dataset(conn, "legacy2")
+        run_id = run(conn, legacy)
+    try:
+        command.upgrade(cfg, "head")
+        with engine.begin() as conn:
+            assert report(conn, submission)["rows"] == 2
+            assert conn.scalar(select(ValidationRun.id).where(ValidationRun.id == run_id)) == run_id
+            published = publish_contract(conn, ident, business_contract())
+            result = validate_submission(conn, submission, UUID(published["contract_id"]))
+            assert validation_report(conn, result)["outcome"] == "block"
+        command.check(cfg)
+    finally:
+        command.downgrade(cfg, "base")
+        command.upgrade(cfg, "head")
+
+
+def test_concurrent_contract_publication_serializes_versions(pg):
+    engine, cfg, _ = pg
+    with engine.begin() as conn:
+        ident = init_dataset(conn, **supplier_args())
+    try:
+        barrier = Barrier(2)
+
+        def publish(severity):
+            barrier.wait(timeout=10)
+            with engine.begin() as conn:
+                return publish_contract(conn, ident, business_contract(severity=severity))
+
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            results = list(pool.map(publish, ["error", "warning"]))
+        assert {r["version"] for r in results} == {1, 2}
+        assert all(r["created"] for r in results)
+        with engine.connect() as conn:
+            assert len(conn.execute(select(ContractVersion.id)).all()) == 2
+    finally:
+        command.downgrade(cfg, "base")
+        command.upgrade(cfg, "head")
+
+
+def test_concurrent_validation_appends_independent_runs(pg, tmp_path):
+    engine, cfg, _ = pg
+    with engine.begin() as conn:
+        ident, submission = staged_inventory(conn, tmp_path)
+        published = publish_contract(conn, ident, business_contract())
+    try:
+        barrier = Barrier(2)
+
+        def execute(_):
+            barrier.wait(timeout=10)
+            with engine.begin() as conn:
+                return validate_submission(conn, submission, UUID(published["contract_id"]))
+
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            results = list(pool.map(execute, range(2)))
+        assert results[0] != results[1]
+        with engine.connect() as conn:
+            reports = [validation_report(conn, result) for result in results]
+            assert reports[0] | {"validation_run_id": reports[1]["validation_run_id"]} == reports[1]
+            assert reports[0]["outcome"] == "block"
+            assert len(conn.execute(select(ValidationRun.id)).all()) == 2
+            assert (
+                conn.scalar(select(Submission.status).where(Submission.id == submission))
+                == "blocked"
+            )
+    finally:
+        command.downgrade(cfg, "base")
+        command.upgrade(cfg, "head")

@@ -48,3 +48,35 @@ The full `scripts/verify.sh` succeeded against native PostgreSQL 16.2 and Python
 Tests also cover malformed and non-UTF-8 CSV, quoting/source line tracking, input size/row/column/text limits, malformed/unsafe XLSX archives, false worksheet dimensions, sheet selection, strict mapping, formula/error values, duplicate submission storage, JSONB constraints and transaction rollback.
 
 The Docker daemon is unavailable in this verification workspace. Docker runtime, the new Compose ingestion smoke step and GitHub-hosted CI remain to be run on the user's machine or GitHub. No Phase 2 dependency vulnerability audit or untrusted-upload penetration test is claimed. No customer-facing API, production access control, business validation rules, background workers, approval or data-retention automation have been implemented.
+
+# Phase 3 verification record — 2026-12-24
+
+The full `scripts/verify.sh` passed after the Phase 3 changes, with real PostgreSQL
+16.2 and Python 3.12.16, plus native CLI smoke tests on the existing Phase 2 DB.
+
+| Check | Result |
+|---|---|
+| Locked backend install, Ruff lint and formatting, strict mypy | Pass (16 source files type checked) |
+| Backend tests | 244 passed, 0 skipped (195 non-PostgreSQL, 49 real PostgreSQL) |
+| Branch-aware coverage | 98.44% of 1,143 statements and 394 branches; 90% threshold passed |
+| Versioned contracts | Strict schema, duplicate JSON keys, incompatible types, invalid ranges, immutable SQL trigger, idempotent publication, concurrent version allocation: pass |
+| Row rules and severity | Required/optional, exact decimal, integer/boolean/date/text, range, membership, length, composite keys, all six cross-field operators, null and error behavior: pass |
+| Validation transaction | Cross-dataset rejection, legacy contract handling, submission state guards, audit, persisted history, concurrent validation, rollback and retry, corrupt staging rejection: pass |
+| Migration | Existing Phase 1/2 data preserved; old ingestion report byte-for-byte identical after upgrade; round-trip in disposable DB, offline SQL, ORM schema check: pass |
+| Actual CLI outcomes | Block: 3 errors, 0 warnings; review: 0 errors, 1 warning; pass: 0 errors, 0 warnings. Repeated publication reused ID; saved report matched original exactly |
+| Frontend | npm ci, typecheck, 6 Vitest tests and production build: pass |
+| CI config | Compose config, actionlint and shell syntax: pass |
+
+Additional pure-engine stress check: synthetic 25,000 rows × 20 integer fields =
+500,000 cells, 60 failing lower-bound rules and 4 failing uniqueness rules on
+non-key fields (64 rules). The primary key was unique. Exact result: 1,600,000
+errors counted, 10,000 detailed issues retained, outcome block. In this isolated
+Linux run, validation took 5.71 seconds and peak Python-process RSS was 56.0 MiB.
+This is one core-engine observation, not a service latency or production throughput
+guarantee; database I/O and original file parsing were not timed.
+
+No new third-party dependency was added. The Docker daemon is unavailable in
+this workspace; Docker image runtime and hosted CI, including restart/report
+persistence, need local or CI execution. No new dependency security audit or
+production security assessment is claimed. Phase 4 history/comparison, approval
+workflow and browser/customer-facing auth remain intentionally out of scope.

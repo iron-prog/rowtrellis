@@ -1,6 +1,6 @@
-# DataGuard — Phase 2
+# DataGuard — Phase 3
 
-DataGuard is a working name for a self-hosted supplier data validation and approval platform. The current local-development release adds CSV/XLSX ingestion to the Phase 1 foundation: a versioned PostgreSQL schema, FastAPI readiness API, React status page, locked dependencies, Docker Compose and CI. It is not a finished data quality product.
+DataGuard is a working name for a self-hosted supplier data validation and approval platform. The current local-development release adds immutable contracts and business validation to CSV/XLSX ingestion and the Phase 1 foundation: a versioned PostgreSQL schema, FastAPI readiness API, React status page, locked dependencies, Docker Compose and CI. It is not a finished data quality product.
 
 ## Start with Docker
 
@@ -78,6 +78,29 @@ For native development, run the equivalent commands with `uv run --locked datagu
 - Structural errors reject the entire input; row conversion errors are staged as null plus field-level findings. Reports omit normalized values by default. These are conversion findings rather than business validation/approval decisions.
 - Original bytes are content-addressed by SHA-256 in the storage volume. Repeated submissions keep distinct provenance while identical bytes share storage. A DB rollback may leave an unreferenced original; automated retention/reconciliation is deferred. Full/delta is only recorded at this stage, not applied to accepted snapshots.
 
+## Validate a submission against a business contract
+
+After ingesting the synthetic CSV above, use the existing dataset ID and the
+submission UUID in the ingestion report. Publish the example contract, validate,
+then retrieve the saved run.
+
+```sh
+docker compose cp examples/inventory-contract.json api:/tmp/contract.json
+CONTRACT_ID=$(docker compose exec -T api dataguard publish-contract \
+  --dataset-id "$DATASET_ID" --file /tmp/contract.json \
+  | python3 -c 'import json,sys; print(json.load(sys.stdin)["contract_id"])')
+docker compose exec -T api dataguard validate \
+  --submission-id SUBMISSION_UUID --contract-id "$CONTRACT_ID"
+docker compose exec -T api dataguard validation-report --run-id RUN_UUID
+```
+
+For the CSV example, the two conversion errors and negative stock produce exactly
+three errors and a `block` outcome. The completed run is persisted; a business
+block is **not** a CLI execution failure. Contract versions and run IDs are
+explicit, and validation does not approve data or change a snapshot.
+
+See the complete [contract and validation specification](docs/validation.md).
+
 ## Verification
 
 Run `./scripts/verify.sh --quick` from the repository root for a reproducible local check without PostgreSQL, or set the dedicated test URL below and run `./scripts/verify.sh` for the full test suite. Docker smoke tests are separate.
@@ -127,7 +150,7 @@ npm run build
 
 ## Scope and safety
 
-- Local CLI ingestion and staging are implemented. No remote uploads, business-data HTTP endpoints, authentication, role management, schedulers or approval service are implemented yet.
+- Local CLI ingestion, staging, contract publishing and business validation are implemented. No remote uploads, business-data HTTP endpoints, authentication, role management, schedulers or approval service are implemented yet.
 - The schema enforces same-dataset lineage and basic result/approval integrity; future service code must enforce lifecycle transitions, version immutability, and atomic acceptance.
 - Ports are bound to loopback; do not expose this development stack directly to the public internet or use it for real customer data yet.
 - See [architecture](docs/architecture.md), [verification](docs/verification.md), [contributing](CONTRIBUTING.md), and [security](SECURITY.md).
