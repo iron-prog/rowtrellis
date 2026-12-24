@@ -1,8 +1,10 @@
 import { useState } from 'react';
 import { useAction } from './hooks';
 import { useScope } from './scope';
+import { runJob, resultId, type Job } from './jobs-api';
+import { JobProgress } from './jobs';
 import { contractFields, draftColumns, encodeFile, fileError, importMapping, MAX_JSON, toMapping, type DraftColumn } from './mapping';
-import { kinds, type Feed, type Normalization, type Preview, type ContractDetail, type ContractVersion, type Page } from './types';
+import { kinds, type Feed, type Preview, type ContractDetail, type ContractVersion, type Page } from './types';
 import { Button, ErrorBox, Field, fmt, Notice, Section, Table } from './ui';
 
 export function UploadForm({ datasetId, close, uploaded }: { datasetId:string; close:()=>void; uploaded:(id:string)=>void }) {
@@ -15,6 +17,7 @@ export function UploadForm({ datasetId, close, uploaded }: { datasetId:string; c
   const [contract,setContract]=useState<ContractDetail|null>(null);
   const [fileIssue,setFileIssue]=useState<string|null>(null);
   const action=useAction();
+  const [job,setJob]=useState<Job|null>(null);
   const path=base+'/datasets/'+datasetId;
   const choose=(f:File|null)=>{
     setFile(f);setPreview(null);setDraft([]);setSheet('');setContract(null);
@@ -45,8 +48,8 @@ export function UploadForm({ datasetId, close, uploaded }: { datasetId:string; c
       const mapping=toMapping(draft,preview.sheet);
       const file_base64=await encodeFile(file);
       if(signal.aborted)throw new DOMException('Cancelled','AbortError');
-      return api.json<Normalization>(path+'/submissions',{method:'POST',signal,body:{filename:file.name,feed_mode:feed,mapping,file_base64}});
-    },r=>uploaded(r.submission_id));
+      return runJob(api,base,{kind:'ingest',dataset_id:datasetId,filename:file.name,feed_mode:feed,mapping,file_base64},signal,setJob);
+    },r=>uploaded(resultId(r,'submission_id')));
   };
   return <Section title="Upload supplier data" subtitle="Inspect the source, map fields and create a staged submission." actions={<Button onClick={close} disabled={action.busy}>Cancel</Button>}>
     <form onSubmit={e=>{e.preventDefault();preview?.headers.length?submit():inspect();}}>
@@ -78,7 +81,7 @@ export function UploadForm({ datasetId, close, uploaded }: { datasetId:string; c
         {missing.length>0&&<Notice tone="warning">Contract fields not mapped with the expected type: {missing.map(f=>f.name).join(', ')}. Validation will enforce the actual contract.</Notice>}
         <div className="actions mapping-footer"><span className="muted">{included.length} columns selected</span><Button onClick={inspect} disabled={action.busy}>Inspect again</Button><Button type="submit" kind="primary" disabled={action.busy||!included.length}>{action.busy?'Uploading…':'Upload & stage'}</Button></div>
       </>}
-      <ErrorBox error={action.error}/>
+      <JobProgress job={job}/><ErrorBox error={action.error}/>
     </form>
   </Section>;
 }

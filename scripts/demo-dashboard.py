@@ -428,6 +428,25 @@ def main():
                 "button", name="Members", exact=True
             )
         ).to_have_count(0)
+        nav("Jobs")
+        heading("Processing jobs")
+        expect(page.get_by_role("table", name="Processing jobs")).to_be_visible()
+        expect(page.get_by_role("table", name="Processing jobs").get_by_text("Succeeded", exact=True).first).to_be_visible()
+        screenshot("jobs.png")
+        click("Schedules")
+        expect(page.get_by_role("button", name="Save schedule")).to_have_count(0)
+        logout()
+        login("admin")
+        page.get_by_label("Workspace", exact=True).select_option(workspace)
+        nav("Jobs")
+        click("Schedules")
+        page.get_by_label("Schedule dataset").select_option(label="Inventory QA")
+        page.get_by_label("Interval (minutes)").fill("60")
+        page.get_by_label("Enable recurring schedule").uncheck()
+        click("Save schedule")
+        expect(page.get_by_text("Dataset schedule saved.", exact=True)).to_be_visible()
+        expect(page.get_by_role("table", name="Processing schedules").get_by_text("Paused", exact=True)).to_be_visible()
+        screenshot("schedules.png")
         nav("Overview")
         page.set_viewport_size({"width": 390, "height": 844})
         heading("Workspace overview")
@@ -462,6 +481,8 @@ def main():
                     "snapshot rows",
                     "audit",
                     "viewer read-only",
+                    "durable background job history",
+                    "viewer schedule denial and admin configuration",
                     "mobile layout",
                     "logout",
                     "no browser storage",

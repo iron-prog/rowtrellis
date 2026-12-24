@@ -96,7 +96,7 @@ export type Audit = { event_id: string; actor: string; action: string; entity_ty
   details: Record<string, unknown>; created_at: string };
 export type Tab = 'submissions' | 'contracts' | 'review' | 'snapshots' | 'decisions';
 export type Route =
-  | { page: 'overview' | 'suppliers' | 'review' | 'snapshots' | 'members' | 'audit' | 'account' }
+  | { page: 'overview' | 'suppliers' | 'review' | 'snapshots' | 'members' | 'audit' | 'account' | 'jobs' }
   | { page: 'datasets'; supplierId?: string }
   | { page: 'dataset'; datasetId: string; tab: Tab }
   | { page: 'submission'; datasetId: string; submissionId: string };

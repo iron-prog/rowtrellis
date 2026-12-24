@@ -3,6 +3,8 @@ import { paginated } from './api';
 import { useAction, usePage, useQuery } from './hooks';
 import { MAX_JSON } from './mapping';
 import { useScope } from './scope';
+import { enqueueJob, runJob, resultId, type Job } from './jobs-api';
+import { JobProgress } from './jobs';
 import { can, type ContractDetail, type ContractVersion, type Dataset, type Decision, type DecisionItem, type History, type Page, type Queue, type Snapshot, type Submission, type Supplier, type Tab, type Validation, type ValidationRun, type Comparison, type ComparisonItem } from './types';
 import { Button, Badge, Confirm, Details, Empty, ErrorBox, Field, Heading, Json, Notice, Pager, Result, Section, Table, date, fmt, label, short } from './ui';
 import { UploadForm } from './upload';
@@ -160,15 +162,21 @@ function ValidationWorkflow({submission,reload,onDecision}:{submission:Submissio
   const [contract,setContract]=useState('');
   const [selected,setSelected]=useState<string|null>(submission.latest_validation_run_id);
   const action=useAction();
+  const [job,setJob]=useState<Job|null>(null);
+  const [runAt,setRunAt]=useState('');
+  const [scheduled,setScheduled]=useState<Job|null>(null);
   const final=['accepted','rejected'].includes(submission.status);
   const version=contract||contracts.data?.items[0]?.contract_id||'';
   return <>
     <Section title="Business validation" subtitle="Validate normalized data against a published contract.">
       {!final&&can(workspace.role,'write')&&<>
-        <Result query={contracts}>{r=>r.items.length?<form className="inline-form" onSubmit={e=>{e.preventDefault();action.run(signal=>api.json<Validation>(path,{method:'POST',body:{contract_id:version},signal}),v=>{setSelected(v.validation_run_id);reload();});}}>
+        <Result query={contracts}>{r=>r.items.length?<form className="inline-form" onSubmit={e=>{e.preventDefault();action.run(signal=>runJob(api,base,{kind:'validate',submission_id:submission.submission_id,contract_id:version},signal,setJob),v=>{setSelected(resultId(v,'validation_run_id'));reload();});}}>
           <Field label="Contract version"><select value={version} onChange={e=>setContract(e.target.value)} disabled={action.busy}>{r.items.map((c,i)=><option key={c.contract_id} value={c.contract_id}>v{c.version}{i===0?' (latest)':''}</option>)}</select></Field><Button kind="primary" type="submit" disabled={action.busy||!version}>{action.busy?'Validating…':'Run validation'}</Button>
         </form>:<Notice tone="warning">Publish a contract before running validation.</Notice>}</Result>
-        <ErrorBox error={action.error}/>
+        {version&&<div className="schedule-inline"><Field label="Run pipeline at (optional)" hint="Leave blank to queue immediately. Uses the selected contract."><input type="datetime-local" value={runAt} onChange={e=>setRunAt(e.target.value)}/></Field>
+          <Button disabled={action.busy||!version} onClick={()=>action.run(signal=>enqueueJob(api,base,{kind:'process',submission_id:submission.submission_id,contract_id:version},signal,runAt?new Date(runAt).toISOString():undefined),setScheduled)}>Queue validation & comparison</Button></div>}
+        {scheduled&&<Notice tone="success">Pipeline queued. <button className="link" onClick={()=>reload()}>Refresh submission</button> or check Jobs.</Notice>}
+        <JobProgress job={job}/><ErrorBox error={action.error}/>
       </>}
       {final&&<Notice>This submission has a final decision. Historical validation remains available.</Notice>}
       <Result query={list}>{r=><>
@@ -191,18 +199,19 @@ function ComparisonWorkflow({submission,validation,onDecision}:{submission:Submi
   const [snapshot,setSnapshot]=useState('');
   const [reference,setReference]=useState('');
   const action=useAction();
+  const [job,setJob]=useState<Job|null>(null);
   const latest=submission.latest_validation_run_id===validation.validation_run_id;
   const final=['accepted','rejected'].includes(submission.status);
   const primary=selected||list.data?.items[0]?.comparison_id||null;
   return <>
     <Section title="Historical comparison" subtitle="Compare this validated feed against accepted data or an explicit preview.">
       {!latest&&<Notice tone="warning">Historical validation run. Only the latest run can be used for a final decision.</Notice>}
-      {latest&&!final&&validation.outcome!=='block'&&can(workspace.role,'write')&&<form onSubmit={e=>{e.preventDefault();action.run(signal=>api.json<Comparison>(path,{method:'POST',signal,body:mode==='snapshot'?{snapshot_id:snapshot}:mode==='preview'?{reference_id:reference.trim()}: {}}),r=>{setSelected(r.comparison_id);list.first();});}}>
+      {latest&&!final&&validation.outcome!=='block'&&can(workspace.role,'write')&&<form onSubmit={e=>{e.preventDefault();action.run(signal=>runJob(api,base,{kind:'compare',run_id:validation.validation_run_id,...(mode==='snapshot'?{snapshot_id:snapshot}:mode==='preview'?{reference_id:reference.trim()}: {})},signal,setJob),r=>{setSelected(resultId(r,'comparison_id'));list.first();});}}>
         <div className="form-grid"><Field label="Comparison baseline"><select value={mode} disabled={action.busy} onChange={e=>setMode(e.target.value as typeof mode)}><option value="head">Current accepted head / initial</option><option value="snapshot">Explicit accepted snapshot</option><option value="preview">Preview from earlier comparison</option></select></Field>
         {mode==='snapshot'&&<Result query={history}>{r=><Field label="Accepted snapshot"><select value={snapshot} required onChange={e=>setSnapshot(e.target.value)}><option value="">Choose snapshot</option>{r.snapshots.map(s=><option key={s.snapshot_id} value={s.snapshot_id}>v{s.version??'Legacy'} · {date(s.created_at)}</option>)}</select></Field>}</Result>}
         {mode==='preview'&&<Field label="Reference comparison ID" hint="Paste a comparison UUID from this dataset. Preview comparisons cannot be approved."><input value={reference} required onChange={e=>setReference(e.target.value)}/></Field>}</div>
         <div className="actions"><Button kind="primary" type="submit" disabled={action.busy||(mode==='snapshot'&&!snapshot)||(mode==='preview'&&!reference.trim())}>{action.busy?'Comparing…':'Run comparison'}</Button></div>
-        <ErrorBox error={action.error}/>
+        <JobProgress job={job}/><ErrorBox error={action.error}/>
       </form>}
       {validation.outcome==='block'&&<Notice tone="warning">Resolve the blocking errors before comparing, or reject this validation.</Notice>}
       <Result query={list}>{r=><>

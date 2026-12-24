@@ -2,29 +2,31 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { ApiClient, errorMessage, paginated } from './api';
 import type { Page } from './types';
 
-type State<T> = { key: string; data?: T; error?: string; loading: boolean };
+type State<T> = { key: string; api?: ApiClient; path?: string; data?: T; error?: string; loading: boolean };
 /** Immediately hide old results on a key change and abort stale work. */
-export function useQuery<T>(api: ApiClient, path: string | null) {
+export function useQuery<T>(api: ApiClient, path: string | null, retainOnRefresh = false) {
   const [revision, setRevision] = useState(0);
   const key = (path ?? '') + ':' + revision;
   const [state, setState] = useState<State<T>>({ key: '', loading: true });
   useEffect(() => {
     if (!path) return;
     const controller = new AbortController();
-    setState({ key, loading: true });
+    setState(previous => retainOnRefresh && previous.api === api && previous.path === path && previous.data !== undefined
+      ? { ...previous, key, loading: false } : { key, api, path, loading: true });
     api.get<T>(path, controller.signal).then(data => {
-      if (!controller.signal.aborted) setState({ key, data, loading: false });
+      if (!controller.signal.aborted) setState({ key, api, path, data, loading: false });
     }).catch(error => {
-      if (!controller.signal.aborted) setState({ key, error: errorMessage(error), loading: false });
+      if (!controller.signal.aborted) setState({ key, api, path, error: errorMessage(error), loading: false });
     });
     return () => controller.abort();
-  }, [api, path, key]);
-  const current = state.key === key ? state : { key, loading: !!path };
+  }, [api, path, key, retainOnRefresh]);
+  const current = state.api === api && (state.key === key || (retainOnRefresh && state.path === path && state.data !== undefined))
+    ? state : { key, loading: !!path };
   return { ...current, reload: useCallback(() => setRevision(x => x + 1), []) };
 }
-export function usePage<T>(api: ApiClient, path: string, limit = 20) {
+export function usePage<T>(api: ApiClient, path: string, limit = 20, retainOnRefresh = false) {
   const [offset, setOffset] = useState(0);
-  const result = useQuery<Page<T>>(api, paginated(path, offset, limit));
+  const result = useQuery<Page<T>>(api, paginated(path, offset, limit), retainOnRefresh);
   return { ...result, offset, limit, previous: () => setOffset(n => Math.max(0, n - limit)),
     next: () => { if (result.data?.next_offset != null) setOffset(result.data.next_offset); },
     first: () => { setOffset(0); result.reload(); } };

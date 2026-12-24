@@ -263,3 +263,6 @@ textarea { resize: vertical; min-height: 75px; }
   .login-main { padding: 25px; }
   .login-form h1 { font-size: 1.95rem; }
 }
+
+.schedule-inline { width: 100%; display: flex; gap: 12px; align-items: flex-end; flex-wrap: wrap; }
+.schedule-inline .field { max-width: 330px; }

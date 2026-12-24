@@ -1,6 +1,6 @@
 # Security scope
 
-DataGuard Phase 7 is a local-development platform with authenticated REST
+DataGuard Phase 8 is a local-development platform with authenticated REST
 operations. Do not expose this stack to the public internet or use real customer
 data yet. Report vulnerabilities privately to the repository owner; never include
 credentials or customer data in public issues.
@@ -34,8 +34,10 @@ credentials or customer data in public issues.
 - Compose binds ports to loopback and shares a development DB role between
   migration/runtime. Before production, add TLS, least-privilege DB roles,
   network restrictions, secrets management, MFA or external SSO, distributed
-  throttling/quotas, asynchronous worker isolation, retention/reconciliation,
+  throttling/quotas, dedicated worker resource isolation, retention/reconciliation,
   backup/restore, monitoring and independent security review. This is not a
   production security assessment.
 
-See [authorization and deployment limits](docs/auth-api.md).
+- Queued jobs hold bounded upload bytes and immutable intent in PostgreSQL; authorization is checked again at execution, and raw payloads and leases are never exposed in job metadata. Terminal writes clear queued bytes logically, not from backups or WAL. Recurring schedules never approve.
+
+See [authorization and deployment limits](docs/auth-api.md) and [processing reliability](docs/processing.md).

@@ -8,6 +8,7 @@ import { Overview } from './overview';
 import { Datasets, Suppliers } from './catalog';
 import { DatasetView, SubmissionView } from './workflow';
 import { AccountSettings, AuditLog, Members } from './settings';
+import { Jobs } from './jobs';
 
 const publicApi=new ApiClient();
 function Brand(){return <div className="brand"><div className="brand-mark" aria-hidden="true"><i/><i/><i/></div><div>DataGuard<span>Data quality workspace</span></div></div>;}
@@ -82,10 +83,10 @@ function Authenticated({api,logout,signedOut}:{api:ApiClient;logout:()=>void;sig
   </>}</Result>;
 }
 type WorkspacePages=ReturnType<typeof usePage<Workspace>>;
-const links: {title:string;page:'overview'|'datasets'|'suppliers'|'review'|'snapshots'|'audit'|'members'|'account';symbol:string;permission?:Permission}[]=[
+const links: {title:string;page:'overview'|'datasets'|'suppliers'|'review'|'snapshots'|'audit'|'members'|'account'|'jobs';symbol:string;permission?:Permission}[]=[
   {title:'Overview',page:'overview',symbol:'◫'},{title:'Suppliers',page:'suppliers',symbol:'◈'},
   {title:'Datasets',page:'datasets',symbol:'▤'},{title:'Review queue',page:'review',symbol:'✓'},
-  {title:'Snapshots',page:'snapshots',symbol:'▧'},
+  {title:'Snapshots',page:'snapshots',symbol:'▧'},{title:'Jobs',page:'jobs',symbol:'◷'},
   {title:'Audit log',page:'audit',symbol:'≡',permission:'audit'},{title:'Members',page:'members',symbol:'♙',permission:'manage'},
   {title:'Account',page:'account',symbol:'⚙'},
 ];
@@ -121,7 +122,7 @@ function WorkspaceView({api,account,selected,workspaces,choose,logout,signedOut,
           <ScopeProvider value={context}>
             <div key={JSON.stringify(route)+':'+context.workspace.role} className="page-content">
               {routePermission&&!can(context.workspace.role,routePermission)?<Empty title="Access not permitted" detail="Your current workspace role does not permit this page."/>:
-                route.page==='overview'?<Overview/>:route.page==='suppliers'?<Suppliers/>:route.page==='datasets'?<Datasets initialSupplier={route.supplierId}/>:route.page==='review'?<Datasets tab="review"/>:route.page==='snapshots'?<Datasets tab="snapshots"/>:route.page==='dataset'?<DatasetView id={route.datasetId} tab={route.tab}/>:route.page==='submission'?<SubmissionView datasetId={route.datasetId} submissionId={route.submissionId}/>:route.page==='members'?<Members/>:route.page==='audit'?<AuditLog/>:<AccountSettings signedOut={signedOut}/>}
+                route.page==='overview'?<Overview/>:route.page==='suppliers'?<Suppliers/>:route.page==='datasets'?<Datasets initialSupplier={route.supplierId}/>:route.page==='review'?<Datasets tab="review"/>:route.page==='snapshots'?<Datasets tab="snapshots"/>:route.page==='dataset'?<DatasetView id={route.datasetId} tab={route.tab}/>:route.page==='submission'?<SubmissionView datasetId={route.datasetId} submissionId={route.submissionId}/>:route.page==='jobs'?<Jobs/>:route.page==='members'?<Members/>:route.page==='audit'?<AuditLog/>:<AccountSettings signedOut={signedOut}/>}
             </div>
           </ScopeProvider>:null}
       </main>

@@ -6,7 +6,7 @@
 - Single business deployment; use application-layer workspace membership for domain isolation; not a production multi-tenant SaaS claim.
 - UUIDs for entity identifiers; timestamps recorded by PostgreSQL; JSONB for evolving rule documents and canonical row data; exact identifiers and decimal strings preserved by the ingest engine.
 - Alembic is the sole schema migration path. Readiness checks the database version, not simply TCP connectivity.
-- Docker starts the DB, performs a one-shot migration, then starts the API and same-origin nginx proxy.
+- Docker starts the DB, performs a one-shot migration, then starts the API, worker, scheduler and same-origin nginx proxy.
 
 ## Schema
 
@@ -30,6 +30,9 @@
 | accounts | Local identities, salted password hashes and login failure counters |
 | workspace_members | Per-workspace identity and role |
 | auth_sessions | Digests of revocable expiring bearer tokens |
+| processing_jobs | Durable intent, claim lease, retry budget, deduplication and result receipt |
+| job_schedules | Per-dataset recurring checks, owner, cadence and dispatch status |
+| processing_nodes | Worker/scheduler readiness heartbeats |
 
 Composite foreign keys prevent using another dataset's submission, contract, baseline or accepted snapshot. Snapshots reference an explicitly approved run; approvals reference the run result and cannot approve blocked or queued runs. JSONB object/domain checks, unique keys and positive values provide additional database-level guardrails.
 
@@ -151,3 +154,7 @@ changes serialize with account-aware operations. Legacy data is not granted
 implicitly to any identity. This is explicit application authorization, not
 PostgreSQL row-level security: the local CLI, storage operator and DB role remain
 trusted. See [auth-api.md](auth-api.md).
+
+## Phase 8 processing
+
+The same domain services are executed in a separate worker process using durable PostgreSQL jobs. Admission, leases, retries, account/role rechecks and atomic job/domain commits preserve workspace isolation and accepted snapshot semantics. A separate scheduler prepares received submissions for human review. See [processing reliability and operations](processing.md).

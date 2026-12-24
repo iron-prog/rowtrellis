@@ -2,6 +2,8 @@ import { useState } from 'react';
 import { paginated } from './api';
 import { useAction, useQuery } from './hooks';
 import { useScope } from './scope';
+import { runJob, resultId, type Job } from './jobs-api';
+import { JobProgress } from './jobs';
 import { can, type Comparison, type Decision, type Finding, type Normalization, type Snapshot, type Submission, type Validation } from './types';
 import { Badge, Bars, Button, Confirm, Details, Empty, ErrorBox, Field, Json, Metric, Notice, Pager, Result, Section, Table, date, fmt, label, short } from './ui';
 
@@ -79,13 +81,14 @@ function ComparisonPage({id,values,submission,validation,onDecision}:{id:string;
       {!!Object.keys(r.field_change_counts).length && <Details label="Changed field totals"><Json value={r.field_change_counts}/></Details>}
       {(r.projection.findings.length>0||r.projection.omitted_issue_count>0)&&<><h3 className="section-spaced">Projected findings</h3>{!!r.projection.omitted_issue_count&&<Notice tone="warning">{fmt(r.projection.omitted_issue_count)} projected findings omitted.</Notice>}<Findings title="Projected findings" findings={r.projection.findings}/></>}
       <Pager offset={offset} count={Math.max(r.changes.length,r.projection.findings.length)} more={r.next_offset!==null} previous={()=>setOffset(n=>Math.max(0,n-20))} next={()=>setOffset(r.next_offset!)}/>
-      {canApprove&&<DecisionControl key={r.comparison_id} path={base+'/comparisons/'+r.comparison_id+'/approve'} decision="approve" warning={warnings} onDecision={onDecision}/>}
+      {canApprove&&<DecisionControl key={r.comparison_id} path={base+'/comparisons/'+r.comparison_id+'/approve'} comparisonId={r.comparison_id} decision="approve" warning={warnings} onDecision={onDecision}/>}
       {latest&&!final&&can(workspace.role,'review')&&<DecisionControl key={r.comparison_id+'reject'} path={base+'/comparisons/'+r.comparison_id+'/reject'} decision="reject" warning={false} onDecision={onDecision}/>}
     </>;
   }}</Result>;
 }
-export function DecisionControl({path,decision,warning,onDecision}:{path:string;decision:'approve'|'reject';warning:boolean;onDecision:(d:Decision)=>void}){
-  const {api}=useScope();
+export function DecisionControl({path,comparisonId,decision,warning,onDecision}:{path:string;comparisonId?:string;decision:'approve'|'reject';warning:boolean;onDecision:(d:Decision)=>void}){
+  const {api,base}=useScope();
+  const [job,setJob]=useState<Job|null>(null);
   const [open,setOpen]=useState(false);
   const [note,setNote]=useState('');
   const [ack,setAck]=useState(false);
@@ -96,12 +99,17 @@ export function DecisionControl({path,decision,warning,onDecision}:{path:string;
     {!open?<Button kind={reject?'danger':'primary'} onClick={()=>setOpen(true)}>{reject?'Reject submission':'Approve & publish snapshot'}</Button>:
       <Confirm title={reject?'Reject this submission?':'Approve this comparison?'} actionLabel={reject?'Confirm rejection':'Confirm approval'} busy={action.busy} danger={reject} cancel={()=>{setOpen(false);action.clear();}} confirm={()=>{
         if((noteRequired&&!note.trim())||(warning&&!ack)){action.setError('Provide the required note and acknowledge all warnings.');return;}
-        action.run(signal=>api.json<Decision>(path,{method:'POST',signal,body:reject?{note:note.trim()}:{note:note.trim()||null,acknowledge_warnings:ack}}),d=>{setOpen(false);onDecision(d);});
+        action.run(async signal=>{
+          if(reject)return api.json<Decision>(path,{method:'POST',signal,body:{note:note.trim()}});
+          if(!comparisonId)throw new Error('Missing comparison ID');
+          const result=await runJob(api,base,{kind:'approve',comparison_id:comparisonId,note:note.trim()||null,acknowledge_warnings:ack},signal,setJob);
+          return api.get<Decision>(base+'/decisions/'+resultId(result,'decision_id'),signal);
+        },d=>{setOpen(false);onDecision(d);});
       }}>
         <p>{reject?'This is a final decision and does not move the accepted head.':'The server will recheck the latest contract and accepted baseline, then atomically create the next immutable snapshot.'}</p>
         <Field label={noteRequired?'Decision note (required)':'Decision note (optional)'}><textarea rows={3} value={note} maxLength={2000} disabled={action.busy} onChange={e=>setNote(e.target.value)}/></Field>
         {warning&&<label className="checkline"><input type="checkbox" checked={ack} disabled={action.busy} onChange={e=>setAck(e.target.checked)}/>I have reviewed and acknowledge the warnings.</label>}
-        <ErrorBox error={action.error}/>
+        <JobProgress job={job}/><ErrorBox error={action.error}/>
       </Confirm>}
   </div>;
 }

@@ -22,6 +22,14 @@ class Settings(BaseSettings):
     session_ttl_minutes: int = Field(default=480, ge=5, le=1440)
     login_attempts_per_minute: int = Field(default=60, ge=10, le=600)
 
+    job_max_pending_workspace: int = Field(default=20, ge=1, le=100)
+    job_max_pending_global: int = Field(default=100, ge=1, le=500)
+    job_max_attempts: int = Field(default=3, ge=1, le=10)
+    job_lease_seconds: int = Field(default=60, ge=5, le=900)
+    job_poll_seconds: float = Field(default=1.0, ge=0.1, le=30)
+    job_statement_timeout_seconds: int = Field(default=120, ge=5, le=600)
+    job_lock_timeout_seconds: int = Field(default=5, ge=1, le=60)
+
     @field_validator("database_url")
     @classmethod
     def validate_url(cls, raw: SecretStr | None) -> SecretStr | None:

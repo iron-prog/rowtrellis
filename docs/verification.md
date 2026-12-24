@@ -225,3 +225,43 @@ environment:
   reproducible browser smoke test is wired into the Docker Compose CI job
   and documented for local execution. The Docker daemon was not available,
   so nginx container execution and its new static CSP are also pending.
+
+## Phase 8 — asynchronous processing and operational reliability
+
+- 350 backend tests passed in the full PostgreSQL suite; 11 additional
+  operational lifecycle tests passed separately (361 backend tests in total).
+  Combined branch-aware coverage was 94.60%, exceeding the 90% CI gate.
+
+- Real PostgreSQL 16.2 integration tests exercise idempotent requests, queue
+  capacity, delayed jobs, queued cancellation, concurrent claims, expired
+  leases and fencing, retry budget exhaustion, transactional rollback,
+  revoked authorization, full/delta snapshot approval, recurring schedule
+  coalescing, scope isolation and processing readiness. An independent OS
+  subprocess deliberately exits after domain writes and before commit;
+  PostgreSQL rolls back those writes and another claim completes the job
+  with only one committed submission.
+- The native Uvicorn/worker/scheduler smoke passed through the production Vite
+  preview proxy: eight completed jobs, two cancelled future jobs, two accepted
+  versions, explicit reviewer authorization and a scheduled blocked submission
+  that did not change the accepted head. The earlier synchronous API smoke
+  passed unchanged. A second asynchronous smoke passed after stopping and
+  restarting the real PostgreSQL server (readiness returned 503 during the
+  outage) and stopping/restarting the worker process.
+- An existing schema 0006 database upgraded to 0007; all four existing
+  snapshots, 14 accepted records, four approvals and two dataset heads
+  had identical complete row fingerprints before and after. Alembic check
+  found no schema/model differences. Downgrading after 20 job records were
+  created refused as intended and preserved the revision and job count.
+- Frontend: 34 tests across five files, TypeScript check and production
+  Vite build passed, including stable request key replay, polling, cancellation
+  permissions, terminal failure and abort-on-navigation. Ruff, strict mypy,
+  offline Alembic SQL, UV lock check, Python smoke syntax and Compose/CI YAML
+  parsing passed.
+- Docker was unavailable in this execution environment. The installed backend
+  environment was used; a fresh offline dependency rebuild was blocked by
+  missing cached Hatchling build dependencies. Docker/nginx and the extended
+  Chromium browser smoke remain to be verified on the user's local stack or
+  CI. Phase 7's prior local browser verification is not claimed for the
+  new Jobs and Schedules pages. CI runs the asynchronous smoke with an
+  actual Compose worker stop/start, repeats it after a DB restart, and
+  exercises the extended dashboard browser smoke.

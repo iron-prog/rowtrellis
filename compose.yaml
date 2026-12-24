@@ -11,6 +11,13 @@ x-backend: &backend
     DATAGUARD_STORAGE_DIR: /data
     DATAGUARD_SESSION_TTL_MINUTES: ${DATAGUARD_SESSION_TTL_MINUTES:-480}
     DATAGUARD_LOGIN_ATTEMPTS_PER_MINUTE: ${DATAGUARD_LOGIN_ATTEMPTS_PER_MINUTE:-60}
+    DATAGUARD_JOB_MAX_PENDING_WORKSPACE: ${DATAGUARD_JOB_MAX_PENDING_WORKSPACE:-20}
+    DATAGUARD_JOB_MAX_PENDING_GLOBAL: ${DATAGUARD_JOB_MAX_PENDING_GLOBAL:-100}
+    DATAGUARD_JOB_MAX_ATTEMPTS: ${DATAGUARD_JOB_MAX_ATTEMPTS:-3}
+    DATAGUARD_JOB_LEASE_SECONDS: ${DATAGUARD_JOB_LEASE_SECONDS:-60}
+    DATAGUARD_JOB_POLL_SECONDS: ${DATAGUARD_JOB_POLL_SECONDS:-1}
+    DATAGUARD_JOB_STATEMENT_TIMEOUT_SECONDS: ${DATAGUARD_JOB_STATEMENT_TIMEOUT_SECONDS:-120}
+    DATAGUARD_JOB_LOCK_TIMEOUT_SECONDS: ${DATAGUARD_JOB_LOCK_TIMEOUT_SECONDS:-5}
 services:
   db:
     image: postgres:16-bookworm
@@ -48,6 +55,36 @@ services:
       interval: 5s
       timeout: 5s
       retries: 15
+  worker:
+    <<: *backend
+    command: ["python", "-m", "dataguard.jobs.runtime", "worker"]
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+    volumes:
+      - files:/data
+    restart: unless-stopped
+    stop_grace_period: 150s
+    healthcheck:
+      test: ["CMD", "python", "-m", "dataguard.jobs.runtime", "worker", "--health"]
+      interval: 5s
+      timeout: 3s
+      retries: 6
+      start_period: 10s
+  scheduler:
+    <<: *backend
+    command: ["python", "-m", "dataguard.jobs.runtime", "scheduler"]
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+    restart: unless-stopped
+    stop_grace_period: 30s
+    healthcheck:
+      test: ["CMD", "python", "-m", "dataguard.jobs.runtime", "scheduler", "--health"]
+      interval: 5s
+      timeout: 3s
+      retries: 6
+      start_period: 10s
   web:
     build:
       context: ./frontend

@@ -16,6 +16,7 @@ from sqlalchemy import (
     ForeignKeyConstraint,
     Index,
     Integer,
+    LargeBinary,
     MetaData,
     String,
     Text,
@@ -621,4 +622,154 @@ class AuthSession(Identity, Created, Base):
         CheckConstraint("token_digest ~ '^[0-9a-f]{64}$'", name="token_digest"),
         CheckConstraint("expires_at > created_at", name="expiry"),
         Index("ix_auth_sessions_account_expiry", "account_id", "expires_at"),
+    )
+
+
+class JobSchedule(Identity, Created, Base):
+    __tablename__ = "job_schedules"
+    workspace_id: Mapped[UUID] = mapped_column(ForeignKey("workspaces.id"), nullable=False)
+    dataset_id: Mapped[UUID] = mapped_column(ForeignKey("datasets.id"), nullable=False)
+    owner_id: Mapped[UUID] = mapped_column(ForeignKey("accounts.id"), nullable=False)
+    interval_minutes: Mapped[int] = mapped_column(Integer, nullable=False)
+    enabled: Mapped[bool] = mapped_column(nullable=False, server_default=text("true"))
+    next_run_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    last_dispatch_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    last_status: Mapped[str | None] = mapped_column(String(32))
+    __table_args__ = (
+        UniqueConstraint("workspace_id", "dataset_id", name="uq_job_schedules_workspace_dataset"),
+        UniqueConstraint("workspace_id", "dataset_id", "id", name="uq_job_schedules_scope_id"),
+        CheckConstraint("interval_minutes BETWEEN 1 AND 10080", name="interval"),
+        CheckConstraint(
+            "last_status IS NULL OR last_status IN "
+            "('queued','busy','no_pending','no_contract','owner_revoked','capacity')",
+            name="dispatch_status",
+        ),
+        Index("ix_job_schedules_due", "next_run_at", "id", postgresql_where=text("enabled")),
+    )
+
+
+class ProcessingJob(Identity, Created, Base):
+    __tablename__ = "processing_jobs"
+    workspace_id: Mapped[UUID] = mapped_column(ForeignKey("workspaces.id"), nullable=False)
+    dataset_id: Mapped[UUID] = mapped_column(ForeignKey("datasets.id"), nullable=False)
+    owner_id: Mapped[UUID] = mapped_column(ForeignKey("accounts.id"), nullable=False)
+    request_id: Mapped[UUID] = mapped_column(Uuid, nullable=False)
+    request_sha256: Mapped[str] = mapped_column(String(64), nullable=False)
+    kind: Mapped[str] = mapped_column(String(16), nullable=False)
+    payload: Mapped[dict[str, Any]] = mapped_column(JSONB, nullable=False)
+    upload_bytes: Mapped[bytes | None] = mapped_column(LargeBinary)
+    schedule_id: Mapped[UUID | None] = mapped_column(Uuid)
+    target_submission_id: Mapped[UUID | None] = mapped_column(Uuid)
+    target_contract_id: Mapped[UUID | None] = mapped_column(Uuid)
+    status: Mapped[str] = mapped_column(String(16), nullable=False, server_default="queued")
+    available_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    attempts: Mapped[int] = mapped_column(Integer, nullable=False, server_default="0")
+    max_attempts: Mapped[int] = mapped_column(Integer, nullable=False)
+    lease_token: Mapped[UUID | None] = mapped_column(Uuid)
+    lease_until: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    started_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    finished_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    result: Mapped[dict[str, Any] | None] = mapped_column(JSONB(none_as_null=True))
+    error_code: Mapped[str | None] = mapped_column(String(64))
+    __table_args__ = (
+        UniqueConstraint("workspace_id", "request_id", name="uq_processing_jobs_request"),
+        ForeignKeyConstraint(
+            ["workspace_id", "dataset_id", "schedule_id"],
+            ["job_schedules.workspace_id", "job_schedules.dataset_id", "job_schedules.id"],
+            name="fk_processing_jobs_schedule_scope",
+        ),
+        ForeignKeyConstraint(
+            ["dataset_id", "target_submission_id"],
+            ["submissions.dataset_id", "submissions.id"],
+            name="fk_processing_jobs_target_submission",
+        ),
+        ForeignKeyConstraint(
+            ["dataset_id", "target_contract_id"],
+            ["contract_versions.dataset_id", "contract_versions.id"],
+            name="fk_processing_jobs_target_contract",
+        ),
+        CheckConstraint(
+            "(kind IN ('validate','process') AND target_submission_id IS NOT NULL "
+            "AND target_contract_id IS NOT NULL) OR "
+            "(kind NOT IN ('validate','process') AND target_submission_id IS NULL "
+            "AND target_contract_id IS NULL)",
+            name="validation_targets",
+        ),
+        CheckConstraint("kind IN ('ingest','validate','compare','approve','process')", name="kind"),
+        CheckConstraint(
+            "status IN ('queued','running','succeeded','failed','cancelled')", name="status"
+        ),
+        CheckConstraint("request_sha256 ~ '^[0-9a-f]{64}$'", name="request_digest"),
+        CheckConstraint("jsonb_typeof(payload) = 'object'", name="payload"),
+        CheckConstraint("result IS NULL OR jsonb_typeof(result) = 'object'", name="result"),
+        CheckConstraint(
+            "max_attempts BETWEEN 1 AND 10 AND attempts BETWEEN 0 AND max_attempts",
+            name="attempt_bounds",
+        ),
+        CheckConstraint(
+            "(status = 'running' AND lease_token IS NOT NULL AND lease_until IS NOT NULL "
+            "AND started_at IS NOT NULL AND attempts > 0) OR "
+            "(status != 'running' AND lease_token IS NULL AND lease_until IS NULL)",
+            name="lease_state",
+        ),
+        CheckConstraint(
+            "(status IN ('queued','running') AND finished_at IS NULL AND result IS NULL) OR "
+            "(status = 'succeeded' AND finished_at IS NOT NULL AND result IS NOT NULL "
+            "AND error_code IS NULL) OR "
+            "(status IN ('failed','cancelled') AND finished_at IS NOT NULL AND result IS NULL "
+            "AND error_code IS NOT NULL)",
+            name="terminal_state",
+        ),
+        CheckConstraint(
+            "(kind = 'ingest' AND status IN ('queued','running') AND upload_bytes IS NOT NULL "
+            "AND octet_length(upload_bytes) BETWEEN 1 AND 10485760) OR "
+            "((kind != 'ingest' OR status IN ('succeeded','failed','cancelled')) "
+            "AND upload_bytes IS NULL)",
+            name="upload_lifecycle",
+        ),
+        CheckConstraint(
+            "status IN ('queued','running') OR payload = '{}'::jsonb", name="terminal_payload"
+        ),
+        CheckConstraint("schedule_id IS NULL OR kind = 'process'", name="scheduled_kind"),
+        Index(
+            "ix_processing_jobs_due",
+            "available_at",
+            "created_at",
+            "id",
+            postgresql_where=text("status = 'queued'"),
+        ),
+        Index(
+            "ix_processing_jobs_lease",
+            "lease_until",
+            "id",
+            postgresql_where=text("status = 'running'"),
+        ),
+        Index("ix_processing_jobs_workspace", "workspace_id", "created_at", "id"),
+        Index(
+            "ix_processing_jobs_active_workspace",
+            "workspace_id",
+            postgresql_where=text("status IN ('queued','running')"),
+        ),
+        Index(
+            "ix_processing_jobs_schedule",
+            "schedule_id",
+            postgresql_where=text("status IN ('queued','running')"),
+        ),
+        Index(
+            "ix_processing_jobs_schedule_target",
+            "schedule_id",
+            "target_submission_id",
+            "target_contract_id",
+            postgresql_where=text("schedule_id IS NOT NULL"),
+        ),
+    )
+
+
+class ProcessingNode(Identity, Created, Base):
+    __tablename__ = "processing_nodes"
+    kind: Mapped[str] = mapped_column(String(16), nullable=False)
+    last_seen_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    __table_args__ = (
+        CheckConstraint("kind IN ('worker','scheduler')", name="kind"),
+        Index("ix_processing_nodes_seen", "kind", "last_seen_at"),
     )

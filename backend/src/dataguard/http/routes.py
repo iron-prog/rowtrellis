@@ -45,6 +45,9 @@ from dataguard.ingestion.types import (
     IngestionError,
     MappingSpec,
 )
+from dataguard.jobs.queue import cancel, enqueue, get_job, job_columns, summary
+from dataguard.jobs.scheduler import save_schedule, schedule_columns
+from dataguard.jobs.types import IngestTask, JobRequest, JobStatus, ScheduleRequest, UploadTask
 from dataguard.models import (
     Account,
     Approval,
@@ -52,6 +55,8 @@ from dataguard.models import (
     ComparisonRun,
     ContractVersion,
     Dataset,
+    JobSchedule,
+    ProcessingJob,
     Snapshot,
     Submission,
     Supplier,
@@ -838,6 +843,87 @@ def router(engine: Engine, settings: Settings) -> APIRouter:
                 limit=limit,
                 after_key=after_key,
             )
+
+    @api.post(scoped + "/jobs", status_code=202, tags=["processing"])
+    def submit_job(workspace_id: UUID, body: JobRequest, token: Token) -> dict[str, Any]:
+        # Authorization and insertion are one transaction. The worker rechecks
+        # live access before it executes the durable intent.
+        with authorized(engine, token, workspace_id, "read") as access:
+            task = body.task
+            if isinstance(task, UploadTask):
+                if access.role not in ("admin", "contributor"):
+                    raise AccessError(403, "forbidden", "Workspace role cannot upload files")
+                access.require("dataset", task.dataset_id)
+                if len(task.mapping.model_dump_json().encode()) > MAX_MAPPING_BYTES:
+                    raise AccessError(413, "mapping_too_large", "Mapping exceeds size limit")
+                raw = decode_upload(FileInput(filename=task.filename, file_base64=task.file_base64))
+                durable = IngestTask(
+                    kind="ingest",
+                    dataset_id=task.dataset_id,
+                    filename=task.filename,
+                    mapping=task.mapping,
+                    feed_mode=task.feed_mode,
+                    file_sha256=hashlib.sha256(raw).hexdigest(),
+                )
+                return enqueue(
+                    access, settings, durable, body.request_id, run_at=body.run_at, upload_bytes=raw
+                )
+            return enqueue(access, settings, task, body.request_id, run_at=body.run_at)
+
+    @api.get(scoped + "/jobs", tags=["processing"])
+    def list_jobs(
+        workspace_id: UUID,
+        token: Token,
+        status: JobStatus | None = None,
+        limit: Limit = 50,
+        offset: Offset = 0,
+    ) -> dict[str, Any]:
+        with authorized(engine, token, workspace_id, "read") as access:
+            query = job_columns().where(ProcessingJob.workspace_id == workspace_id)
+            if status is not None:
+                query = query.where(ProcessingJob.status == status)
+            return page(
+                access.conn,
+                query.order_by(ProcessingJob.created_at.desc(), ProcessingJob.id.desc()),
+                limit,
+                offset,
+            )
+
+    @api.get(scoped + "/jobs/summary", tags=["processing"])
+    def job_summary(workspace_id: UUID, token: Token) -> dict[str, Any]:
+        with authorized(engine, token, workspace_id, "read") as access:
+            return summary(access.conn, workspace_id)
+
+    @api.get(scoped + "/jobs/{job_id}", tags=["processing"])
+    def job_status(workspace_id: UUID, job_id: UUID, token: Token) -> dict[str, Any]:
+        with authorized(engine, token, workspace_id, "read") as access:
+            return get_job(access.conn, workspace_id, job_id)
+
+    @api.post(scoped + "/jobs/{job_id}/cancel", tags=["processing"])
+    def cancel_job(workspace_id: UUID, job_id: UUID, token: Token) -> dict[str, Any]:
+        with authorized(engine, token, workspace_id, "read") as access:
+            return cancel(access, job_id)
+
+    @api.get(scoped + "/schedules", tags=["processing"])
+    def list_schedules(
+        workspace_id: UUID, token: Token, limit: Limit = 50, offset: Offset = 0
+    ) -> dict[str, Any]:
+        with authorized(engine, token, workspace_id, "read") as access:
+            return page(
+                access.conn,
+                schedule_columns()
+                .where(JobSchedule.workspace_id == workspace_id)
+                .order_by(JobSchedule.created_at.desc(), JobSchedule.id),
+                limit,
+                offset,
+            )
+
+    @api.put(scoped + "/datasets/{dataset_id}/schedule", tags=["processing"])
+    def configure_schedule(
+        workspace_id: UUID, dataset_id: UUID, body: ScheduleRequest, token: Token
+    ) -> dict[str, Any]:
+        with authorized(engine, token, workspace_id, "manage") as access:
+            return save_schedule(access, dataset_id, body)
 
     @api.get(scoped + "/audit", tags=["audit"])
     def audit_events(

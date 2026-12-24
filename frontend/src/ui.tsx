@@ -7,9 +7,9 @@ export const date = (s: string | null | undefined) => s ? new Date(s).toLocaleSt
 export const short = (s: string | null | undefined) => s ? s.slice(0, 8) : '—';
 export const label = (s: string) => s.replace(/_/g, ' ').replace(/^./, c => c.toUpperCase());
 export function Badge({ value }: { value: string | null }) {
-  const tone = value && ['accepted', 'approved', 'pass', 'ready', 'active'].includes(value) ? 'good'
-    : value && ['rejected', 'block', 'blocked', 'failed', 'error', 'removed'].includes(value) ? 'bad'
-    : value && ['review', 'warning', 'modified', 'preview'].includes(value) ? 'warn' : 'neutral';
+  const tone = value && ['accepted', 'approved', 'pass', 'ready', 'active', 'succeeded'].includes(value) ? 'good'
+    : value && ['rejected', 'block', 'blocked', 'failed', 'error', 'removed', 'unavailable'].includes(value) ? 'bad'
+    : value && ['review', 'warning', 'modified', 'preview', 'queued', 'running'].includes(value) ? 'warn' : 'neutral';
   return <span className={'badge ' + tone}><i />{value ? label(value) : 'Not available'}</span>;
 }
 export function Button({ children, onClick, kind = 'secondary', disabled, type = 'button' }: {

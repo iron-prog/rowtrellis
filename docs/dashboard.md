@@ -65,9 +65,10 @@ authority and the UI hides mutation controls for unauthorized roles.
   worksheet names or parsed headers, row and blank-row counts. It never
   persists source files, normalized rows, or submissions. Actual staging
   re-parses and validates the file; preview is not a security boundary.
-- File inspection and upload are separate synchronous requests, each
-  transmitting the bounded file. No streaming/resumable upload,
-  asynchronous jobs, visual business-rule editor or bulk dataset actions.
+- File inspection remains synchronous; upload, validation, comparison and
+  explicit approval now enqueue durable jobs in Phase 8. Preview and staging
+  each transmit the bounded file. No streaming/resumable upload, visual
+  business-rule editor or bulk dataset actions. See [job operations](processing.md).
   Contracts use a JSON editor; account and workspace creation use the CLI.
 - Large integer values in responses are displayed as digit strings instead
   of lossy JS numbers. Decimal fields are already exact strings. Modern

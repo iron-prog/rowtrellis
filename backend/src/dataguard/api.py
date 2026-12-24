@@ -8,7 +8,7 @@ from fastapi import FastAPI, Request, Response
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel, ValidationError
-from sqlalchemy import Engine
+from sqlalchemy import Engine, text
 from sqlalchemy.exc import IntegrityError, SQLAlchemyError
 
 from dataguard import __version__
@@ -18,6 +18,7 @@ from dataguard.db import build_engine, database_ready
 from dataguard.http.guard import RequestGuard
 from dataguard.http.routes import router
 from dataguard.ingestion.types import IngestionError
+from dataguard.jobs.queue import node_counts
 
 
 class Health(BaseModel):
@@ -114,6 +115,20 @@ def create_app(settings: Settings | None = None, *, engine: Engine | None = None
     def ready(response: Response) -> Health:
         if database_ready(db):
             return Health(status="ok", version=__version__)
+        response.status_code = 503
+        return Health(status="unavailable", version=__version__)
+
+    @application.get("/health/processing", response_model=Health)
+    def processing(response: Response) -> Health:
+        if database_ready(db):
+            try:
+                with db.connect() as conn:
+                    conn.execute(text("SET LOCAL statement_timeout = '2s'"))
+                    counts = node_counts(conn)
+                if counts["worker"] > 0 and counts["scheduler"] > 0:
+                    return Health(status="ok", version=__version__)
+            except SQLAlchemyError:
+                pass
         response.status_code = 503
         return Health(status="unavailable", version=__version__)
 
