@@ -57,7 +57,9 @@ def audit(
     )
 
 
-def publish_contract(conn: Connection, dataset_id: UUID, contract: Contract) -> dict[str, Any]:
+def publish_contract(
+    conn: Connection, dataset_id: UUID, contract: Contract, *, actor: str = "local-cli"
+) -> dict[str, Any]:
     # Lock the dataset while allocating the next version. Concurrent publishers
     # cannot allocate the same version; identical latest content is idempotent.
     # Revalidate the model: its nested arrays are mutable despite frozen fields.
@@ -106,6 +108,7 @@ def publish_contract(conn: Connection, dataset_id: UUID, contract: Contract) -> 
         "contract_version",
         ident,
         {"version": version, "sha256": digest},
+        actor=actor,
     )
     return {
         "contract_id": str(ident),
@@ -185,7 +188,9 @@ def load_staging(conn: Connection, submission_id: UUID) -> tuple[MappingSpec, li
     return mapping, rows
 
 
-def validate_submission(conn: Connection, submission_id: UUID, contract_id: UUID) -> UUID:
+def validate_submission(
+    conn: Connection, submission_id: UUID, contract_id: UUID, *, actor: str = "local-cli"
+) -> UUID:
     # One transaction owns the submission state and all validation evidence.
     submission = conn.execute(
         select(
@@ -291,11 +296,14 @@ def validate_submission(conn: Connection, submission_id: UUID, contract_id: UUID
         "validation_run",
         run_id,
         {"outcome": result.outcome, "contract_id": str(contract_id), "counts": result.counts},
+        actor=actor,
     )
     return run_id
 
 
-def validation_report(conn: Connection, run_id: UUID) -> dict[str, Any]:
+def validation_report(
+    conn: Connection, run_id: UUID, *, limit: int | None = None, offset: int = 0
+) -> dict[str, Any]:
     summary = (
         conn.execute(
             select(
@@ -318,6 +326,23 @@ def validation_report(conn: Connection, run_id: UUID) -> dict[str, Any]:
     if summary is None:
         raise IngestionError("unknown_validation", "Validation report does not exist")
     count = summary["error_count"] + summary["warning_count"] + summary["info_count"]
+    query = (
+        select(
+            Issue.severity, Issue.code, Issue.row_number, Issue.field, Issue.message, Issue.details
+        )
+        .where(Issue.validation_run_id == run_id)
+        .order_by(Issue.details["ordinal"].as_integer(), Issue.id)
+    )
+    if limit is not None:
+        stored = conn.scalar(
+            select(func.count()).select_from(Issue).where(Issue.validation_run_id == run_id)
+        )
+        rows = conn.execute(query.limit(limit).offset(offset)).all()
+    else:
+        rows = conn.execute(query).all()
+        stored = len(rows)
+    if stored != summary["stored_issue_count"]:
+        raise IngestionError("invalid_report", "Stored finding count differs from summary")
     findings = [
         {
             "severity": row.severity,
@@ -328,21 +353,8 @@ def validation_report(conn: Connection, run_id: UUID) -> dict[str, Any]:
             "rule_id": row.details.get("rule_id"),
             "conversion_code": row.details.get("conversion_code"),
         }
-        for row in conn.execute(
-            select(
-                Issue.severity,
-                Issue.code,
-                Issue.row_number,
-                Issue.field,
-                Issue.message,
-                Issue.details,
-            )
-            .where(Issue.validation_run_id == run_id)
-            .order_by(Issue.details["ordinal"].as_integer(), Issue.id)
-        )
+        for row in rows
     ]
-    if len(findings) != summary["stored_issue_count"]:
-        raise IngestionError("invalid_report", "Stored finding count differs from summary")
     return {
         "validation_run_id": str(run_id),
         "dataset_id": str(summary["dataset_id"]),
@@ -360,7 +372,16 @@ def validation_report(conn: Connection, run_id: UUID) -> dict[str, Any]:
             "info": summary["info_count"],
         },
         "issue_count": count,
-        "stored_issue_count": len(findings),
-        "omitted_issue_count": count - len(findings),
+        "stored_issue_count": summary["stored_issue_count"],
+        "omitted_issue_count": count - summary["stored_issue_count"],
         "findings": findings,
+        **(
+            {
+                "next_offset": offset + limit
+                if offset + limit < summary["stored_issue_count"]
+                else None
+            }
+            if limit is not None
+            else {}
+        ),
     }

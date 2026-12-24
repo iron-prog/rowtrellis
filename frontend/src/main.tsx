@@ -36,7 +36,7 @@ function App() {
         {health && !loading && <p>Backend version: {health.version}</p>}
         <button type="button" disabled={loading} onClick={() => setAttempt((n) => n + 1)}>Check again</button>
       </section>
-      <p className="note">CSV/XLSX ingestion, validation, historical comparison and approval are available through the local CLI. Browser-based data access is not available yet.</p>
+      <p className="note">The authenticated REST API supports workspace-scoped ingestion, validation, comparison and approval. The customer dashboard is planned for the next phase.</p>
     </main>
   );
 }

@@ -9,6 +9,7 @@ from pathlib import Path
 
 from dataguard.ingestion.parsers import parse_file, read_bounded
 from dataguard.ingestion.types import (
+    MAX_FILE_BYTES,
     Cell,
     ColumnMapping,
     Finding,
@@ -126,7 +127,21 @@ def normalize_table(table: ParsedTable, mapping: MappingSpec) -> tuple[Normalize
 def prepare_file(path: Path, mapping: MappingSpec) -> PreparedFile:
     if not path.name or len(path.name) > 255 or "\x00" in path.name:
         raise IngestionError("invalid_filename", "Invalid or overly long filename")
-    data = read_bounded(path)
-    table = parse_file(data, path.suffix, mapping.sheet)
+    return prepare_bytes(path.name, read_bounded(path), mapping)
+
+
+def prepare_bytes(filename: str, data: bytes, mapping: MappingSpec) -> PreparedFile:
+    # The HTTP caller supplies bytes, never a client-selected filesystem path.
+    if (
+        not filename
+        or len(filename) > 255
+        or "/" in filename
+        or "\\" in filename
+        or "\x00" in filename
+    ):
+        raise IngestionError("invalid_filename", "Invalid or overly long filename")
+    if not data or len(data) > MAX_FILE_BYTES:
+        raise IngestionError("file_size", "File is empty or exceeds the file-size limit")
+    table = parse_file(data, Path(filename).suffix, mapping.sheet)
     rows = normalize_table(table, mapping)
-    return PreparedFile(path.name, data, hashlib.sha256(data).hexdigest(), table, mapping, rows)
+    return PreparedFile(filename, data, hashlib.sha256(data).hexdigest(), table, mapping, rows)

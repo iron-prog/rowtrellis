@@ -3,7 +3,7 @@
 ## Decisions
 
 - Modular monolith; Python/FastAPI backend, React/Vite frontend, PostgreSQL 16 and local file volume.
-- Single business deployment; use a workspace boundary for future domain isolation, not a multi-tenant SaaS claim.
+- Single business deployment; use application-layer workspace membership for domain isolation; not a production multi-tenant SaaS claim.
 - UUIDs for entity identifiers; timestamps recorded by PostgreSQL; JSONB for evolving rule documents and canonical row data; exact identifiers and decimal strings preserved by the ingest engine.
 - Alembic is the sole schema migration path. Readiness checks the database version, not simply TCP connectivity.
 - Docker starts the DB, performs a one-shot migration, then starts the API and same-origin nginx proxy.
@@ -27,10 +27,13 @@
 | snapshots / snapshot_records | Immutable numbered accepted versions, parent and comparison links, original source submission/row |
 | dataset_heads | Current accepted snapshot, one pointer per dataset |
 | audit_events | Operational event trail |
+| accounts | Local identities, salted password hashes and login failure counters |
+| workspace_members | Per-workspace identity and role |
+| auth_sessions | Digests of revocable expiring bearer tokens |
 
 Composite foreign keys prevent using another dataset's submission, contract, baseline or accepted snapshot. Snapshots reference an explicitly approved run; approvals reference the run result and cannot approve blocked or queued runs. JSONB object/domain checks, unique keys and positive values provide additional database-level guardrails.
 
-The schema is **not** an authorization system and does not independently make all rows immutable. Future authenticated APIs must authorize access by workspace. Phase 5's local service uses submission and dataset locks, verifies the comparison against the current accepted baseline, inserts an immutable approved snapshot and updates the pointer transactionally. Rules for full vs delta feeds determine comparison semantics; a missing row must not imply deletion unless explicitly allowed.
+The schema is **not** an authorization system and does not independently make all rows immutable. Phase 6 authenticates sessions and authorizes every business request by workspace in the same DB transaction. Phase 5's local service uses submission and dataset locks, verifies the comparison against the current accepted baseline, inserts an immutable approved snapshot and updates the pointer transactionally. Rules for full vs delta feeds determine comparison semantics; a missing row must not imply deletion unless explicitly allowed.
 
 ## API today
 
@@ -39,7 +42,7 @@ The schema is **not** an authorization system and does not independently make al
 | /health/live | GET | 200 when the API process responds; no DB call |
 | /health/ready | GET | 200 only when the expected migration revision is present; 503 otherwise |
 
-The frontend uses only the readiness endpoint.
+The frontend uses only the readiness endpoint today; authenticated REST clients use /v1 (or /api/v1 through the proxy). See [API and roles](auth-api.md).
 
 ## Phase 2 ingestion pipeline
 
@@ -127,3 +130,24 @@ decisions. See [approval.md](approval.md).
 ## Remaining decisions
 
 Auth, secure uploads, storage retention/reconciliation, task processing, and data access endpoints are deliberately absent. We will add a worker only when real processing time and operational needs justify it. No third-party AI or cloud data transmission is needed for this core.
+
+## Phase 6 access boundary
+
+```mermaid
+flowchart TD
+    A[HTTP client] --> B[Bounded JSON request]
+    B --> C[Bearer token digest and account lock]
+    C --> D[Membership lookup and workspace lock]
+    D --> E[Role and resource ownership check]
+    E --> F[Existing business service in same transaction]
+    F --> G[Commit or rollback and bounded response]
+```
+
+The workspace owns suppliers, which own datasets. All child identifiers are checked
+against this lineage, including secondary contract, comparison and snapshot IDs.
+Membership mutation takes an exclusive workspace lock; requests take a shared
+one and recheck membership after acquiring it. Session revocation and password
+changes serialize with account-aware operations. Legacy data is not granted
+implicitly to any identity. This is explicit application authorization, not
+PostgreSQL row-level security: the local CLI, storage operator and DB role remain
+trusted. See [auth-api.md](auth-api.md).

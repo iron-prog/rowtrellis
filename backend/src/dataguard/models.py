@@ -525,6 +525,7 @@ class ComparisonRun(Identity, Created, Base):
             name="digests",
         ),
         Index("ix_comparison_runs_dataset_created", "dataset_id", "created_at"),
+        Index("ix_comparison_runs_validation_created", "validation_run_id", "created_at", "id"),
     )
 
 
@@ -574,4 +575,50 @@ class ComparisonChange(Base):
             "AND jsonb_array_length(changed_fields) > 0)",
             name="change_kind",
         ),
+    )
+
+
+class Account(Identity, Created, Base):
+    """Installation-wide login identity; permissions are workspace memberships."""
+
+    __tablename__ = "accounts"
+    username: Mapped[str] = mapped_column(String(64), nullable=False, unique=True)
+    display_name: Mapped[str] = mapped_column(String(160), nullable=False)
+    password_hash: Mapped[str] = mapped_column(String(160), nullable=False)
+    active: Mapped[bool] = mapped_column(nullable=False, server_default=text("true"))
+    failed_attempts: Mapped[int] = mapped_column(Integer, nullable=False, server_default="0")
+    failure_window_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    __table_args__ = (
+        CheckConstraint("username ~ '^[a-z0-9][a-z0-9._-]{2,63}$'", name="username"),
+        CheckConstraint("length(btrim(display_name)) > 0", name="display_name"),
+        CheckConstraint("failed_attempts BETWEEN 0 AND 5", name="failed_attempts"),
+        CheckConstraint(
+            "(failed_attempts = 0 AND failure_window_at IS NULL) OR "
+            "(failed_attempts > 0 AND failure_window_at IS NOT NULL)",
+            name="failure_window",
+        ),
+    )
+
+
+class WorkspaceMember(Created, Base):
+    __tablename__ = "workspace_members"
+    workspace_id: Mapped[UUID] = mapped_column(ForeignKey("workspaces.id"), primary_key=True)
+    account_id: Mapped[UUID] = mapped_column(ForeignKey("accounts.id"), primary_key=True)
+    role: Mapped[str] = mapped_column(String(16), nullable=False)
+    __table_args__ = (
+        CheckConstraint("role IN ('admin','contributor','reviewer','viewer')", name="role"),
+        Index("ix_workspace_members_account", "account_id", "workspace_id"),
+    )
+
+
+class AuthSession(Identity, Created, Base):
+    __tablename__ = "auth_sessions"
+    account_id: Mapped[UUID] = mapped_column(ForeignKey("accounts.id"), nullable=False)
+    token_digest: Mapped[str] = mapped_column(String(64), nullable=False, unique=True)
+    expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    revoked_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    __table_args__ = (
+        CheckConstraint("token_digest ~ '^[0-9a-f]{64}$'", name="token_digest"),
+        CheckConstraint("expires_at > created_at", name="expiry"),
+        Index("ix_auth_sessions_account_expiry", "account_id", "expires_at"),
     )

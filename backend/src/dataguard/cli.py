@@ -1,10 +1,11 @@
-"""Local-only administrative CLI. No customer-facing HTTP routes."""
+"""Trusted local administrative CLI alongside the authenticated REST API."""
 
 import argparse
+import getpass
 import json
 import sys
 from pathlib import Path
-from typing import cast
+from typing import Any, cast
 from uuid import UUID
 
 from pydantic import ValidationError
@@ -17,6 +18,14 @@ from dataguard.approval.history import (
     snapshot_report,
 )
 from dataguard.approval.service import decide, decision_report
+from dataguard.auth.service import (
+    Role,
+    bootstrap_workspace,
+    create_account,
+    reset_password,
+    set_active,
+    set_member,
+)
 from dataguard.comparison.service import comparison_report, create_comparison
 from dataguard.config import Settings
 from dataguard.db import build_engine, database_ready
@@ -111,7 +120,44 @@ def _parser() -> argparse.ArgumentParser:
     )
     snapshot.add_argument("--limit", type=int, default=100)
     snapshot.add_argument("--after-key")
+    account = commands.add_parser("create-user", help="Provision a local account")
+    account.add_argument("--username", required=True)
+    account.add_argument("--display-name", required=True)
+    account.add_argument("--password-stdin", action="store_true")
+    reset = commands.add_parser("reset-password", help="Reset password and revoke sessions")
+    reset.add_argument("--user-id", type=UUID, required=True)
+    reset.add_argument("--password-stdin", action="store_true")
+    for command in ("disable-user", "enable-user"):
+        state = commands.add_parser(command, help="Change the account activation state")
+        state.add_argument("--user-id", type=UUID, required=True)
+    bootstrap = commands.add_parser(
+        "bootstrap-workspace", help="Create a workspace and grant an admin"
+    )
+    bootstrap.add_argument("--workspace-slug", required=True)
+    bootstrap.add_argument("--workspace-name", required=True)
+    bootstrap.add_argument("--admin-user-id", type=UUID, required=True)
+    member = commands.add_parser("set-member", help="Grant or remove a workspace role")
+    member.add_argument("--workspace-id", type=UUID, required=True)
+    member.add_argument("--user-id", type=UUID, required=True)
+    member.add_argument(
+        "--role", choices=["admin", "contributor", "reviewer", "viewer", "remove"], required=True
+    )
     return parser
+
+
+def _read_password(use_stdin: bool) -> str:
+    if use_stdin:
+        # Explicit automation mode: no password in process argv or output.
+        value = sys.stdin.readline(1024).rstrip("\r\n")
+        if not value:
+            raise IngestionError("invalid_password", "No password supplied")
+        return value
+    if not sys.stdin.isatty():
+        raise IngestionError("invalid_password", "Use an interactive terminal or --password-stdin")
+    password = getpass.getpass("Password: ")
+    if password != getpass.getpass("Confirm password: "):
+        raise IngestionError("invalid_password", "Passwords do not match")
+    return password
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -123,6 +169,7 @@ def main(argv: list[str] | None = None) -> int:
             if not database_ready(engine):
                 raise IngestionError("database_not_ready", "Start the database and migrate to head")
             with engine.begin() as conn:
+                result: dict[str, Any]
                 if args.command == "init-dataset":
                     dataset_id = init_dataset(
                         conn,
@@ -210,7 +257,7 @@ def main(argv: list[str] | None = None) -> int:
                     )
                 elif args.command == "snapshot-head":
                     result = current_snapshot(conn, args.dataset_id)
-                else:
+                elif args.command == "snapshot-report":
                     result = snapshot_report(
                         conn,
                         args.snapshot_id,
@@ -218,6 +265,24 @@ def main(argv: list[str] | None = None) -> int:
                         limit=args.limit,
                         after_key=args.after_key,
                     )
+                elif args.command == "create-user":
+                    result = create_account(
+                        conn, args.username, args.display_name, _read_password(args.password_stdin)
+                    )
+                elif args.command == "reset-password":
+                    reset_password(conn, args.user_id, _read_password(args.password_stdin))
+                    result = {"account_id": str(args.user_id), "sessions_revoked": True}
+                elif args.command in ("disable-user", "enable-user"):
+                    active = args.command == "enable-user"
+                    set_active(conn, args.user_id, active)
+                    result = {"account_id": str(args.user_id), "active": active}
+                elif args.command == "bootstrap-workspace":
+                    result = bootstrap_workspace(
+                        conn, args.workspace_slug, args.workspace_name, args.admin_user_id
+                    )
+                else:
+                    role = None if args.role == "remove" else cast(Role, args.role)
+                    result = set_member(conn, args.workspace_id, args.user_id, role)
         finally:
             engine.dispose()
         print(json.dumps(result, indent=2, ensure_ascii=True))

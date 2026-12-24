@@ -1,6 +1,6 @@
-# DataGuard — Phase 5
+# DataGuard — Phase 6
 
-DataGuard is a working name for a self-hosted supplier data validation and approval platform. The current local-development release supports CSV/XLSX ingestion, immutable contracts, business validation, historical comparison, explicit approval and immutable accepted snapshot history. Its foundation includes a versioned PostgreSQL schema, FastAPI readiness API, React status page, locked dependencies, Docker Compose and CI. It is not a finished data quality product.
+DataGuard is a working name for a self-hosted supplier data validation and approval platform. The current local-development release supports CSV/XLSX ingestion, immutable contracts, business validation, historical comparison, explicit approval and immutable accepted snapshot history. Its foundation includes a versioned PostgreSQL schema, authenticated FastAPI REST API, React status page, locked dependencies, Docker Compose and CI. It is not a finished data quality product.
 
 ## Start with Docker
 
@@ -17,7 +17,7 @@ curl -f http://127.0.0.1:8000/health/live
 curl -f http://127.0.0.1:8000/health/ready
 ```
 
-Open http://127.0.0.1:8080 for the status page and http://127.0.0.1:8000/docs for the health API. The one-shot `migrate` service must complete successfully before the API starts. The API is ready only when the database reports exactly the expected migration revision. If it isn't ready, inspect `docker compose logs migrate api db`. Port overrides are in `.env.example`.
+Open http://127.0.0.1:8080 for the status page and http://127.0.0.1:8000/docs for the interactive REST API. The one-shot `migrate` service must complete successfully before the API starts. The API is ready only when the database reports exactly the expected migration revision. If it isn't ready, inspect `docker compose logs migrate api db`. Port overrides are in `.env.example`.
 
 Stop without deleting data using `docker compose down`. Do **not** add `-v` unless you intend to delete the local database and files. Changing the Postgres password in `.env` after a named volume is initialized does not automatically change the database role password.
 
@@ -45,7 +45,7 @@ The Vite dev server (http://127.0.0.1:5173) proxies `/api/` to the backend. No C
 
 ## Ingest a synthetic supplier file
 
-With the Docker services running and the API healthy, copy the sample files into the API container. All ingestion commands are **local administrative commands**, not public HTTP endpoints.
+With the Docker services running and the API healthy, copy the sample files into the API container. These CLI ingestion commands are **trusted local administrative commands**. Authenticated HTTP clients use the Phase 6 endpoint instead.
 
 ```sh
 docker compose cp examples/supplier-inventory.csv api:/tmp/inventory.csv
@@ -151,6 +151,30 @@ migration and explicit restore semantics. The operator identity is self-reported
 by a trusted local CLI caller, not authenticated.
 
 
+## Phase 6 authenticated REST API
+
+The versioned API exposes the ingestion-to-approval workflow. Start with local
+operator provisioning (there is no public registration or default account):
+
+```sh
+docker compose exec -it api dataguard create-user --username deepak --display-name "Deepak Tiwari"
+# Copy account_id from its JSON response; use an existing workspace slug/name to grant access.
+docker compose exec -T api dataguard bootstrap-workspace \
+  --workspace-slug demo --workspace-name Demo --admin-user-id ACCOUNT_UUID
+```
+
+Open http://127.0.0.1:8000/docs, use `POST /v1/auth/login` to obtain a session,
+then click **Authorize** and enter the returned access token. Alternatively,
+run the complete synthetic HTTP demo (uses separate randomly named accounts and
+workspace, logs sessions out, and retains only synthetic history):
+
+```sh
+python3 scripts/demo-api.py
+```
+
+See [REST API and workspace authorization](docs/auth-api.md) for the API contract,
+roles, provisioning, storage/response bounds, authorization and deployment limits.
+
 ## Verification
 
 Run `./scripts/verify.sh --quick` from the repository root for a reproducible local check without PostgreSQL, or set the dedicated test URL below and run `./scripts/verify.sh` for the full test suite. Docker smoke tests are separate.
@@ -200,8 +224,8 @@ npm run build
 
 ## Scope and safety
 
-- Local CLI ingestion, staging, contract publishing, business validation, comparison, approval/rejection and snapshot history are implemented. No remote uploads, business-data HTTP endpoints, authentication, role management or schedulers are implemented yet.
-- The service and database enforce same-dataset lineage, review rules, atomic snapshot acceptance and forward-only heads for Phase 5 versions. Database administrators remain trusted; this is not authorization.
+- Local CLI ingestion, staging, contract publishing, business validation, comparison, approval/rejection and snapshot history are implemented. The same engines are accessible through authenticated workspace-scoped REST endpoints. Dashboard workflows, background job scheduling and production hardening are still deferred.
+- The service and database enforce same-dataset lineage, review rules, atomic snapshot acceptance and forward-only heads for Phase 5 versions. Database administrators remain trusted; Phase 6 adds application-layer authorization; database administrators and the local CLI are trusted.
 - Ports are bound to loopback; do not expose this development stack directly to the public internet or use it for real customer data yet.
 - See [architecture](docs/architecture.md), [verification](docs/verification.md), [contributing](CONTRIBUTING.md), and [security](SECURITY.md).
 

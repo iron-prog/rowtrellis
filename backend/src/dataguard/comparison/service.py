@@ -5,7 +5,7 @@ from typing import Any, cast
 from uuid import UUID, uuid4
 
 from pydantic import ValidationError
-from sqlalchemy import Connection, insert, select
+from sqlalchemy import Connection, func, insert, select
 
 from dataguard.comparison.engine import (
     ENGINE_VERSION,
@@ -146,6 +146,7 @@ def create_comparison(
     *,
     snapshot_id: UUID | None = None,
     reference_id: UUID | None = None,
+    actor: str = "local-cli",
 ) -> UUID:
     if snapshot_id is not None and reference_id is not None:
         raise IngestionError(
@@ -312,12 +313,18 @@ def create_comparison(
             "removed": result.removed,
             "carried": result.carried,
         },
+        actor=actor,
     )
     return ident
 
 
 def comparison_report(
-    conn: Connection, ident: UUID, *, include_values: bool = False
+    conn: Connection,
+    ident: UUID,
+    *,
+    include_values: bool = False,
+    limit: int | None = None,
+    offset: int = 0,
 ) -> dict[str, Any]:
     summary = (
         conn.execute(
@@ -345,12 +352,18 @@ def comparison_report(
     )
     if include_values:
         query = query.add_columns(ComparisonChange.before_data, ComparisonChange.after_data)
-    changes = []
-    for item in conn.execute(
-        query.where(ComparisonChange.comparison_id == ident).order_by(ComparisonChange.ordinal)
-    ).mappings():
-        changes.append(dict(item))
-    if len(changes) != summary["stored_change_count"]:
+    query = query.where(ComparisonChange.comparison_id == ident).order_by(ComparisonChange.ordinal)
+    if limit is not None:
+        stored = conn.scalar(
+            select(func.count())
+            .select_from(ComparisonChange)
+            .where(ComparisonChange.comparison_id == ident)
+        )
+        query = query.limit(limit).offset(offset)
+    changes = [dict(item) for item in conn.execute(query).mappings()]
+    if limit is None:
+        stored = len(changes)
+    if stored != summary["stored_change_count"]:
         raise IngestionError("invalid_report", "Stored change count differs from summary")
     counts = {
         name: summary[name] for name in ("added", "modified", "removed", "unchanged", "carried")
@@ -385,13 +398,22 @@ def comparison_report(
         "counts": counts,
         "field_change_counts": summary["field_counts"],
         "change_count": change_count,
-        "stored_change_count": len(changes),
-        "omitted_change_count": change_count - len(changes),
+        "stored_change_count": summary["stored_change_count"],
+        "omitted_change_count": change_count - summary["stored_change_count"],
         "changes": changes,
+        **(
+            {
+                "next_offset": offset + limit
+                if offset + limit < max(summary["stored_change_count"], len(issues))
+                else None
+            }
+            if limit is not None
+            else {}
+        ),
         "projection": {
             "outcome": summary["projection_outcome"],
             "counts": projection_counts,
             "omitted_issue_count": sum(projection_counts.values()) - len(issues),
-            "findings": issues,
+            "findings": issues[offset : offset + limit] if limit is not None else issues,
         },
     }

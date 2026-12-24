@@ -19,6 +19,8 @@ class Settings(BaseSettings):
     database_url: SecretStr | None = None
     storage_dir: Path = Path("./data")
     db_connect_timeout: int = Field(default=3, ge=1, le=30)
+    session_ttl_minutes: int = Field(default=480, ge=5, le=1440)
+    login_attempts_per_minute: int = Field(default=60, ge=10, le=600)
 
     @field_validator("database_url")
     @classmethod

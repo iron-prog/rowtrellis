@@ -9,9 +9,9 @@ from sqlalchemy import Connection, func, select
 from sqlalchemy import insert as sa_insert
 from sqlalchemy.dialects.postgresql import insert
 
-from dataguard.ingestion.normalize import prepare_file
+from dataguard.ingestion.normalize import prepare_bytes, prepare_file
 from dataguard.ingestion.storage import store_original
-from dataguard.ingestion.types import FeedMode, IngestionError, MappingSpec
+from dataguard.ingestion.types import FeedMode, IngestionError, MappingSpec, PreparedFile
 from dataguard.models import (
     AuditEvent,
     Dataset,
@@ -85,7 +85,38 @@ def ingest(
     mapping: MappingSpec,
     feed_mode: FeedMode,
     storage_root: Path,
+    actor: str = "local-cli",
 ) -> UUID:
+    workspace = _workspace(conn, dataset_id, feed_mode)
+    return _persist(
+        conn, dataset_id, workspace, prepare_file(path, mapping), feed_mode, storage_root, actor
+    )
+
+
+def ingest_bytes(
+    conn: Connection,
+    *,
+    dataset_id: UUID,
+    filename: str,
+    data: bytes,
+    mapping: MappingSpec,
+    feed_mode: FeedMode,
+    storage_root: Path,
+    actor: str,
+) -> UUID:
+    workspace = _workspace(conn, dataset_id, feed_mode)
+    return _persist(
+        conn,
+        dataset_id,
+        workspace,
+        prepare_bytes(filename, data, mapping),
+        feed_mode,
+        storage_root,
+        actor,
+    )
+
+
+def _workspace(conn: Connection, dataset_id: UUID, feed_mode: FeedMode) -> UUID:
     workspace_id = conn.execute(
         select(Supplier.workspace_id)
         .join(Dataset, Dataset.supplier_id == Supplier.id)
@@ -95,7 +126,18 @@ def ingest(
         raise IngestionError("unknown_dataset", "Dataset does not exist")
     if feed_mode not in ("full", "delta"):
         raise IngestionError("invalid_feed", "Feed mode must be full or delta")
-    prepared = prepare_file(path, mapping)
+    return workspace_id
+
+
+def _persist(
+    conn: Connection,
+    dataset_id: UUID,
+    workspace_id: UUID,
+    prepared: PreparedFile,
+    feed_mode: FeedMode,
+    storage_root: Path,
+    actor: str,
+) -> UUID:
     key = store_original(storage_root, prepared)
     # All metadata, rows, and audit event share the caller's transaction.
     submission_id = uuid4()
@@ -119,7 +161,7 @@ def ingest(
             file_format=prepared.table.format,
             sheet=prepared.table.sheet,
             headers=list(prepared.table.headers),
-            mapping=mapping.model_dump(mode="json"),
+            mapping=prepared.mapping.model_dump(mode="json"),
             row_count=len(prepared.rows),
             blank_rows=prepared.table.blank_rows,
             invalid_rows=invalid,
@@ -144,7 +186,7 @@ def ingest(
         sa_insert(AuditEvent).values(
             id=uuid4(),
             workspace_id=workspace_id,
-            actor="local-cli",
+            actor=actor,
             action="normalized",
             entity_type="submission",
             entity_id=submission_id,
@@ -155,7 +197,12 @@ def ingest(
 
 
 def report(
-    conn: Connection, submission_id: UUID, *, include_values: bool = False
+    conn: Connection,
+    submission_id: UUID,
+    *,
+    include_values: bool = False,
+    limit: int | None = None,
+    offset: int = 0,
 ) -> dict[str, Any]:
     batch = (
         conn.execute(
@@ -194,11 +241,15 @@ def report(
         query = query.add_columns(NormalizedRecord.data)
     else:
         query = query.where(func.jsonb_array_length(NormalizedRecord.findings) > 0)
-    records = conn.execute(
-        query.where(NormalizedRecord.submission_id == submission_id).order_by(
-            NormalizedRecord.source_row
-        )
+    query = query.where(NormalizedRecord.submission_id == submission_id).order_by(
+        NormalizedRecord.source_row
     )
+    if limit is not None:
+        page = conn.execute(query.limit(limit + 1).offset(offset)).all()
+        result["next_offset"] = offset + limit if len(page) > limit else None
+        records = page[:limit]
+    else:
+        records = conn.execute(query).all()
     if include_values:
         result["normalized_rows"] = []
     for record in records:

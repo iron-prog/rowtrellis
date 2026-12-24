@@ -164,3 +164,34 @@ These are observations from one synthetic Linux run, not throughput or latency
 guarantees; ingestion and original comparison creation are outside the reported
 approval times. Attempting to downgrade the stress database to Phase 4 failed
 as intended; its schema revision stayed at 0005, preserving decision history.
+
+## Phase 6 — REST API and workspace isolation
+
+Verified against Python 3.12 and real PostgreSQL 16.2 in the local Linux test
+environment:
+
+- 339 backend tests passed, including 94 real-PostgreSQL cases; total branch-aware
+  coverage was 95.58% (minimum required: 90%). Authentication service coverage
+  rounded to 93%, HTTP route coverage to 95%, scope resolution to 97%.
+- The REST integration scenarios exercise expiring and revoked sessions, account
+  lockout and password reset/change, disabled identities, cross-workspace UUID
+  access, foreign relationships, same-workspace cross-dataset references, role
+  separation, immediate grant/revocation, last-admin protection, concurrent role
+  removal, approval actor attribution, full and delta acceptance, rejection and
+  original file download. The request guard tests malformed lengths, compression,
+  unsupported content types, oversized/chunked requests, and redacted errors.
+- Ruff lint/format, strict mypy (29 source files), schema metadata consistency,
+  full Alembic upgrade/downgrade/re-upgrade tests, and offline SQL generation passed.
+- Frontend typecheck, 6 tests and production build passed. Actionlint, Compose
+  config validation, and shell syntax checks passed. The Docker daemon was not
+  available here; CI and the local Docker smoke script are provided to verify the
+  actual container and nginx deployment.
+- A live Uvicorn HTTP smoke test using the native Phase 6 demo returned
+  `status: pass` and `snapshot_version: 2`. It confirmed 401/403/404,
+  full and delta promotion, server-derived reviewer identity, membership
+  removal, and logout revocation. This was real TCP HTTP, not the ASGI
+  test client.
+- Upgraded the existing Phase 5 demonstration database from 0005 to 0006.
+  The CLI head and complete snapshot history JSON were byte-identical before
+  and after migration; Alembic reported no metadata differences. Downgrading
+  after provisioning users failed as intended and readiness remained 0.6.0.

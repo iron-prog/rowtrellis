@@ -111,5 +111,6 @@ and run ID. `dataguard validation-report --run-id ID` retrieves that result with
 re-evaluation. Revalidating with the same contract creates a distinct run with
 identical findings for unchanged staging, not an approval or accepted snapshot.
 
-All commands run locally with administrative DB access. No authentication,
-untrusted upload surface, customer UI or hosted production security is included.
+The CLI commands run locally with administrative DB access. Phase 6 also exposes
+these operations through the [authenticated workspace-scoped REST API](auth-api.md).
+Customer UI and hosted production hardening are not included.

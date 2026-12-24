@@ -1,18 +1,40 @@
 # Security scope
 
-This is an early local-development platform with local administrative CSV/XLSX ingestion and deterministic business validation and historical proposals. No authentication or authorization is implemented and no public customer-data routes exist. Do not make a remote deployment accessible to untrusted users or add real customer data until access controls, retention, upload limits, backup/restore, secret management and security review are in place.
+DataGuard Phase 6 is a local-development platform with authenticated REST
+operations. Do not expose this stack to the public internet or use real customer
+data yet. Report vulnerabilities privately to the repository owner; never include
+credentials or customer data in public issues.
 
-Report vulnerabilities privately to the repository owner after the repository is established; do not put credentials or customer data in public issues. There is not yet a hosted disclosure address.
+- Passwords are salted PBKDF2-HMAC-SHA256 hashes (600,000 rounds). Session tokens
+  are random 256-bit opaque bearer credentials; only SHA-256 digests are stored.
+  Accounts are operator-provisioned; no public registration, reset by email, or
+  default credentials. Sessions expire and are revocable. Password changes and
+  account disable revoke sessions. Login has a persistent per-account failure
+  window plus a bounded per-process budget; distributed rate limits and MFA are
+  not implemented.
+- Every REST business operation checks session, workspace membership, action
+  permission and all supplied resource IDs. Missing or foreign IDs produce
+  the same 404. Reads/changes are serialized with membership and session
+  revocation. Admins can also approve; enforced separation of duties is deferred.
+  The application derives review and audit actor identity from the session.
+- JSON request bodies and upload parsing are bounded; original filenames are
+  not server paths. XML is protected, formulas are never evaluated, contracts
+  contain bounded declarative rules, and downloads verify size and SHA-256.
+  Private responses use no-store; validation errors do not echo supplied inputs.
+  Reports omit row values unless requested by an authorized member. Record-key
+  hashes are not anonymization.
+- The database enforces same-dataset relationships, contract immutability,
+  review rules, snapshot consistency and forward-only heads. Database owners,
+  local CLI callers and storage administrators are trusted: no RLS or
+  tamper-proof external audit. Stored bytes and JSONB can contain sensitive data.
+  DB URLs/passwords come from environment settings and query parameters are
+  hidden in SQLAlchemy logging. Never log bearer tokens, credentials or source
+  values in clients.
+- Compose binds ports to loopback and shares a development DB role between
+  migration/runtime. Before production, add TLS, least-privilege DB roles,
+  network restrictions, secrets management, MFA or external SSO, distributed
+  throttling/quotas, asynchronous worker isolation, retention/reconciliation,
+  backup/restore, monitoring and independent security review. This is not a
+  production security assessment.
 
-Database URLs and passwords are supplied via environment settings; parameter values are hidden in SQLAlchemy logging. The ingestion CLI validates mappings, caps source and expanded input sizes, uses protected XML parsing, and never evaluates Excel formulas. The storage root and input paths are trusted local administrator paths. Contract JSON accepts only bounded declarative rules; there is no executable expression, regex or arbitrary script interface. Contract versions are immutable under normal SQL writes. Validation reports omit source values, retain bounded diagnostics and keep full severity totals. Database-owner actions are not constrained by a tamper-proof mechanism. Stored bytes and JSONB values may contain sensitive information; keep the volume and database private. Reports omit row values unless explicitly requested. File retention, secure deletion, export escaping, rate limiting and untrusted-upload threat modeling are deferred. Health responses expose only status and application version. The Compose stack binds published ports to 127.0.0.1. The local Docker setup shares its development database role between migrations and runtime. Before hosted deployment, split migration and runtime privileges and use a non-superuser runtime role. This is not a production security assessment.
-
-Phase 4 comparison reports default to metadata only; optional detailed values are for trusted local review. Record-key hashes are not anonymization. Comparisons are proposals, never approval or automatic deletion. Stored evidence has SQL mutation guards but a database owner remains trusted.
-
-Phase 5 introduces local operator-attributed decisions, not authenticated
-identities. Approval requires the current accepted baseline, current contract,
-matching latest validation, recomputed evidence and explicit acknowledgement of
-warnings. Snapshot values remain private, retrieved only with an explicit CLI
-flag. The application never automatically rewinds or deletes the accepted head.
-Database owners and trusted local callers can bypass application controls;
-authentication, access policy, backup/reconciliation and a security review remain
-deployment prerequisites. Review notes must not contain secrets or private data.
+See [authorization and deployment limits](docs/auth-api.md).

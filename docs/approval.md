@@ -3,8 +3,10 @@
 Phase 5 is a **local, synchronous operator workflow**. Validation and comparison
 remain read-only with respect to accepted history. A named human operator must
 explicitly approve a particular comparison or reject a particular submission.
-The operator name is supplied by a trusted CLI caller; it is not a verified
-identity, authentication token, role or electronic signature.
+In the Phase 5 CLI, the operator name is supplied by a trusted caller and is not
+a verified identity. Phase 6 REST requests instead derive the actor from the
+authenticated reviewer or admin session; see [auth-api.md](auth-api.md). Neither
+path provides an electronic signature.
 
 ## State machine and blocking rules
 
