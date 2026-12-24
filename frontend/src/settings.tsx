@@ -1,6 +1,7 @@
 import { useState } from 'react';
 import { useAction, usePage } from './hooks';
 import { useScope } from './scope';
+import { Invitations } from './enrollment';
 import type { Audit, Member, Role } from './types';
 import { Badge, Button, Confirm, Details, Empty, ErrorBox, Field, Heading, Json, Notice, Pager, Result, Section, Table, date, label } from './ui';
 
@@ -12,7 +13,8 @@ export function Members(){
   const action=useAction();
   const valid=/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(target.trim());
   return <>
-    <Heading title="Workspace members" description="Manage role assignments for existing accounts."/>
+    <Heading title="Workspace members" description="Invite new teammates and manage existing role assignments."/>
+    <Invitations/>
     {notice&&<Notice tone="success">Workspace membership updated.</Notice>}
     <Section title="Grant or update access" subtitle="Use an account UUID provided by your trusted installation operator.">
       <form onSubmit={e=>{e.preventDefault();action.run(signal=>api.json(base+'/members/'+encodeURIComponent(target.trim()),{method:'PUT',signal,body:{role}}),()=>{setNotice(true);q.first();if(target.trim()===account.account_id)refreshWorkspace();setTarget('');});}}>

@@ -32,6 +32,7 @@ from dataguard.db import build_engine, database_ready
 from dataguard.ingestion.parsers import read_bounded
 from dataguard.ingestion.service import ingest, init_dataset, report
 from dataguard.ingestion.types import MAX_MAPPING_BYTES, FeedMode, IngestionError, MappingSpec
+from dataguard.onboarding.invitations import provision_customer, reissue_initial, revoke_invitation
 from dataguard.validation.contract import MAX_CONTRACT_BYTES, parse_contract
 from dataguard.validation.service import publish_contract, validate_submission, validation_report
 
@@ -136,6 +137,24 @@ def _parser() -> argparse.ArgumentParser:
     bootstrap.add_argument("--workspace-slug", required=True)
     bootstrap.add_argument("--workspace-name", required=True)
     bootstrap.add_argument("--admin-user-id", type=UUID, required=True)
+    for command, description in (
+        ("invite-customer", "Create a new customer workspace and initial admin invitation"),
+        ("reissue-customer-invite", "Replace enrollment for an empty customer workspace"),
+    ):
+        invite = commands.add_parser(command, help=description)
+        if command == "invite-customer":
+            invite.add_argument("--workspace-slug", required=True)
+            invite.add_argument("--workspace-name", required=True)
+        else:
+            invite.add_argument("--workspace-id", type=UUID, required=True)
+        invite.add_argument("--username", required=True)
+        invite.add_argument("--display-name", required=True)
+        invite.add_argument("--expires-hours", type=int, default=48)
+    cancel_invite = commands.add_parser(
+        "revoke-customer-invite", help="Revoke a pending initial enrollment"
+    )
+    cancel_invite.add_argument("--workspace-id", type=UUID, required=True)
+    cancel_invite.add_argument("--invitation-id", type=UUID, required=True)
     member = commands.add_parser("set-member", help="Grant or remove a workspace role")
     member.add_argument("--workspace-id", type=UUID, required=True)
     member.add_argument("--user-id", type=UUID, required=True)
@@ -280,6 +299,28 @@ def main(argv: list[str] | None = None) -> int:
                     result = bootstrap_workspace(
                         conn, args.workspace_slug, args.workspace_name, args.admin_user_id
                     )
+                elif args.command == "invite-customer":
+                    result = provision_customer(
+                        conn,
+                        args.workspace_slug,
+                        args.workspace_name,
+                        args.username,
+                        args.display_name,
+                        args.expires_hours,
+                    )
+                elif args.command == "reissue-customer-invite":
+                    result = reissue_initial(
+                        conn,
+                        args.workspace_id,
+                        args.username,
+                        args.display_name,
+                        args.expires_hours,
+                    )
+                elif args.command == "revoke-customer-invite":
+                    revoke_invitation(
+                        conn, args.workspace_id, args.invitation_id, "local-cli", initial_only=True
+                    )
+                    result = {"invitation_id": str(args.invitation_id), "revoked": True}
                 else:
                     role = None if args.role == "remove" else cast(Role, args.role)
                     result = set_member(conn, args.workspace_id, args.user_id, role)

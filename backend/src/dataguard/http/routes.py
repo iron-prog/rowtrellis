@@ -64,6 +64,13 @@ from dataguard.models import (
     Workspace,
     WorkspaceMember,
 )
+from dataguard.onboarding.invitations import (
+    activate,
+    invitation_columns,
+    issue,
+    revoke_invitation,
+)
+from dataguard.onboarding.setup import Template, progress, setup_dataset
 from dataguard.validation.contract import MAX_CONTRACT_BYTES, Contract
 from dataguard.validation.service import (
     audit,
@@ -89,6 +96,25 @@ class Login(Payload):
 class PasswordChange(Payload):
     old_password: Password
     new_password: Password
+
+
+class ActivateInput(Payload):
+    activation_code: Annotated[SecretStr, Field(min_length=1, max_length=128)]
+    password: Password
+
+
+class InviteInput(Payload):
+    username: str = Field(min_length=3, max_length=64)
+    display_name: str = Field(min_length=1, max_length=160)
+    role: Role
+    expires_hours: int = Field(default=48, ge=1, le=168)
+
+
+class SetupInput(Payload):
+    supplier_name: str = Field(min_length=1, max_length=160)
+    name: str = Field(min_length=1, max_length=160)
+    slug: str = Field(pattern=r"^[a-z0-9][a-z0-9_-]{0,99}$")
+    template: Template
 
 
 class RoleInput(Payload):
@@ -204,6 +230,13 @@ def router(engine: Engine, settings: Settings) -> APIRouter:
             raise unauthorized()
         return result
 
+    @api.post("/auth/activate", status_code=201, tags=["authentication"])
+    def activate_account(body: ActivateInput) -> dict[str, Any]:
+        with gate.attempt(), engine.begin() as conn:
+            return activate(
+                conn, body.activation_code.get_secret_value(), body.password.get_secret_value()
+            )
+
     @api.get("/auth/me", tags=["authentication"])
     def me(token: Token) -> dict[str, Any]:
         with engine.begin() as conn:
@@ -259,6 +292,44 @@ def router(engine: Engine, settings: Settings) -> APIRouter:
                 .one()
             )
             return dict(item)
+
+    @api.get(scoped + "/onboarding", tags=["onboarding"])
+    def onboarding(
+        workspace_id: UUID, token: Token, dataset_id: UUID | None = None
+    ) -> dict[str, Any]:
+        with authorized(engine, token, workspace_id, "read") as access:
+            return progress(access, dataset_id)
+
+    @api.post(scoped + "/onboarding/datasets", status_code=201, tags=["onboarding"])
+    def guided_dataset(workspace_id: UUID, body: SetupInput, token: Token) -> dict[str, Any]:
+        with authorized(engine, token, workspace_id, "manage", membership_change=True) as access:
+            return setup_dataset(access, body.supplier_name, body.name, body.slug, body.template)
+
+    @api.get(scoped + "/invitations", tags=["onboarding"])
+    def invitations(
+        workspace_id: UUID, token: Token, limit: Limit = 50, offset: Offset = 0
+    ) -> dict[str, Any]:
+        with authorized(engine, token, workspace_id, "manage") as access:
+            return page(access.conn, invitation_columns(workspace_id), limit, offset)
+
+    @api.post(scoped + "/invitations", status_code=201, tags=["onboarding"])
+    def invite_member(workspace_id: UUID, body: InviteInput, token: Token) -> dict[str, Any]:
+        with authorized(engine, token, workspace_id, "manage", membership_change=True) as access:
+            return issue(
+                access.conn,
+                workspace_id,
+                body.username,
+                body.display_name,
+                body.role,
+                body.expires_hours,
+                issuer=access.principal.account_id,
+            )
+
+    @api.delete(scoped + "/invitations/{invitation_id}", status_code=204, tags=["onboarding"])
+    def cancel_invitation(workspace_id: UUID, invitation_id: UUID, token: Token) -> Response:
+        with authorized(engine, token, workspace_id, "manage", membership_change=True) as access:
+            revoke_invitation(access.conn, workspace_id, invitation_id, access.principal.actor)
+        return Response(status_code=204)
 
     @api.get(scoped + "/overview", tags=["dashboard"])
     def overview(workspace_id: UUID, token: Token) -> dict[str, Any]:

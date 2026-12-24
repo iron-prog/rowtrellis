@@ -1,14 +1,23 @@
 # Security scope
 
-DataGuard Phase 9 has a separate single-host production deployment candidate.
+DataGuard Phase 10 has a separate single-host production deployment candidate.
 Do not expose the development stack publicly; complete the production release
 gates before using sensitive customer data. Report vulnerabilities privately to the repository owner; never include
 credentials or customer data in public issues.
 
 - Passwords are salted PBKDF2-HMAC-SHA256 hashes (600,000 rounds). Session tokens
   are random 256-bit opaque bearer credentials; only SHA-256 digests are stored.
-  Accounts are operator-provisioned; no public registration, reset by email, or
-  default credentials. Sessions expire and are revocable. Password changes and
+  Accounts are created by a trusted operator or through a scoped
+  administrator-issued invitation; no unrestricted registration, reset by email,
+  or default credentials. Invitation codes are 256-bit opaque secrets, stored
+  only by digest, time-limited (1–168 hours), single-use and revocable. Users
+  choose their own password. Enrollment cannot attach an existing username or
+  cross workspace boundaries; existing accounts use membership grants. The
+  initial operator invitation is valid only while the new workspace has no
+  members. Issuing admins losing their role or being disabled invalidate their
+  outstanding codes. Activation is rate limited alongside login. Share codes
+  privately; no email/SSO identity proof or delivery service is built in.
+  A backup restore revokes all outstanding invitation codes. Sessions expire and are revocable. Password changes and
   account disable revoke sessions. Login has a persistent per-account failure
   window plus a bounded per-process budget; distributed rate limits and MFA are
   not implemented.
@@ -48,3 +57,5 @@ credentials or customer data in public issues.
 - Queued jobs hold bounded upload bytes and immutable intent in PostgreSQL; authorization is checked again at execution, and raw payloads and leases are never exposed in job metadata. Terminal writes clear queued bytes logically, not from backups or WAL. Recurring schedules never approve.
 
 See [production runbook](docs/production.md), [authorization and deployment limits](docs/auth-api.md) and [processing reliability](docs/processing.md).
+
+See [customer onboarding](docs/customer-onboarding.md) for private enrollment and pilot handoff.

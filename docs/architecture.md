@@ -169,3 +169,19 @@ volumes remain independent. A maintenance backup captures the database and
 verified referenced originals; restoration requires fresh isolated volumes and
 invalidates restored sessions and process heartbeats. See the
 [production runbook](production.md) for operations and limits.
+
+## Phase 10 enrollment and setup boundary
+
+The trusted local operator provisions a fresh workspace and initial administrator
+invitation atomically. Scoped admins may issue time-limited invitations for new
+installation identities. Only code digests are stored; activation consumes the
+code in the same transaction as account and membership creation. Workspace
+locks serialize issuance, activation, revocation and membership changes. An
+existing username cannot be attached by activation. Codes are not persisted in
+browser storage, and restore revokes any remaining unconsumed invitations.
+
+Guided setup creates a supplier/dataset and optional inventory contract in a
+single scoped transaction. Progress queries observe existing contract,
+submission, validation, comparison and accepted-head evidence rather than
+maintaining duplicate mutable checklist state. All data processing uses the
+existing validation, durable jobs and explicit decision workflows.

@@ -1,6 +1,6 @@
-# DataGuard — Phase 9
+# DataGuard — Phase 10
 
-DataGuard is a working name for a self-hosted supplier data validation and approval platform. The current local-development release supports CSV/XLSX ingestion, immutable contracts, business validation, historical comparison, explicit approval and immutable accepted snapshot history. Its foundation includes a versioned PostgreSQL schema, authenticated FastAPI REST API, interactive React customer dashboard, durable PostgreSQL processing queue, workers and recurring schedules, locked dependencies, Docker Compose and CI. Phase 9 adds an independent single-host production deployment candidate with TLS, restricted database roles, protected monitoring and a verified backup/restore design. Public deployment and independent security review remain release gates.
+DataGuard is a working name for a self-hosted supplier data validation and approval platform. The current local-development release supports CSV/XLSX ingestion, immutable contracts, business validation, historical comparison, explicit approval and immutable accepted snapshot history. Its foundation includes a versioned PostgreSQL schema, authenticated FastAPI REST API, interactive React customer dashboard, durable PostgreSQL processing queue, workers and recurring schedules, locked dependencies, Docker Compose and CI. Phase 9 adds an independent single-host production deployment candidate with TLS, restricted database roles, protected monitoring and a verified backup/restore design. Phase 10 adds invitation-based customer enrollment, guided dataset setup and a pilot launch runbook. Public deployment and independent security review remain release gates.
 
 ## Start with Docker
 
@@ -25,6 +25,34 @@ Sign in with your existing provisioned DataGuard username and password. Use the 
 Long-running uploads, validation, comparison and approval now use durable background jobs. Open **Jobs** to monitor work, cancel unclaimed jobs or configure recurring validation and comparison schedules as an administrator. Schedules never accept snapshots automatically. For a synthetic end-to-end test, run `python3 scripts/demo-jobs.py --restart-worker` (omit the option when other local jobs are running). See [background processing and operations](docs/processing.md).
 
 Stop without deleting data using `docker compose down`. Do **not** add `-v` unless you intend to delete the local database and files. Changing the Postgres password in `.env` after a named volume is initialized does not automatically change the database role password.
+
+## Customer onboarding (Phase 10)
+
+The trusted installation operator creates a new workspace and a one-time, expiring
+administrator invitation. The recipient activates their own account using the
+dashboard and chooses their password; no shared initial password or public
+registration is required.
+
+```sh
+docker compose exec -T api dataguard invite-customer \
+  --workspace-slug pilot-demo --workspace-name "Pilot Demo" \
+  --username pilot-admin --display-name "Pilot Administrator"
+```
+
+The command prints a private activation code once. Send it securely to the intended
+recipient, not in logs or public chat. In the dashboard select **Activate
+invitation**, then sign in with the chosen password. **Getting started** guides
+the customer through the first dataset, contract, full feed, validation,
+comparison and explicitly accepted snapshot. Admins may invite new teammates
+from Members or grant existing accounts access using the existing controls.
+The optional inventory starter includes downloadable synthetic files and example
+rules, never auto-uploaded or auto-approved.
+
+The factual product overview is available at `/product` on the same host, with
+illustrative data and sign-in access only. It does not collect leads or enable
+public registration. See [customer onboarding](docs/customer-onboarding.md), [pilot launch](docs/pilot-launch.md)
+and [production runbook](docs/production.md). Verify the customer browser journey
+with `python scripts/demo-onboarding.py` from the dashboard QA environment.
 
 ## Production deployment candidate
 
@@ -243,7 +271,7 @@ npm run build
 
 ## Scope and safety
 
-- Local CLI ingestion, staging, contract publishing, business validation, comparison, approval/rejection and snapshot history are implemented. The same engines are accessible through authenticated workspace-scoped REST endpoints. The interactive dashboard, durable background jobs and separate TLS production deployment candidate are implemented.
+- Local CLI ingestion, staging, contract publishing, business validation, comparison, approval/rejection and snapshot history are implemented. The same engines are accessible through authenticated workspace-scoped REST endpoints. The interactive dashboard, durable background jobs, separate TLS production deployment candidate and invitation-based customer onboarding are implemented.
 - The service and database enforce same-dataset lineage, review rules, atomic snapshot acceptance and forward-only heads for Phase 5 versions. Database administrators remain trusted; Phase 6 adds application-layer authorization; database administrators and the local CLI are trusted.
 - Development ports are bound to loopback. The separate production stack also binds to loopback by default; public deployment requires the release gates in the production runbook. Neither stack has undergone independent penetration or load testing.
 - See [architecture](docs/architecture.md), [verification](docs/verification.md), [contributing](CONTRIBUTING.md), and [security](SECURITY.md).

@@ -42,7 +42,7 @@ tls() { curl --cacert "$secret_dir/tls-cert.pem" --silent --show-error --max-tim
 ready() {
     for i in $(seq 1 60); do
         if tls --fail "$base/api/health/processing" > "$qa/ready.json"; then
-            python3 -c 'import json,sys; assert json.load(open(sys.argv[1]))["version"] == "0.9.0"' "$qa/ready.json"
+            python3 -c 'import json,sys; assert json.load(open(sys.argv[1]))["version"] == "0.10.0"' "$qa/ready.json"
             return 0
         fi
         sleep 2
@@ -94,6 +94,10 @@ for statement in ("CREATE TABLE forbidden_prod_qa (id int)",
         raise AssertionError("Runtime role has unexpected privilege")
 print("restricted runtime database role verified")
 PY
+# Keep an unused enrollment in the backup; restoration must revoke it.
+compose "$primary" exec -T api dataguard invite-customer --workspace-slug recovery-invite \
+    --workspace-name "Recovery QA" --username recovery-qa --display-name "Recovery QA" \
+    > "$qa/pending-invite.json"
 compose "$primary" stop web api worker scheduler prometheus
 fingerprint() {
     for table in snapshots snapshot_records approvals dataset_heads processing_jobs submissions; do
@@ -114,5 +118,20 @@ fingerprint "$restore" > "$qa/after.txt"
 cmp "$qa/before.txt" "$qa/after.txt"
 compose "$restore" up -d --no-build
 ready
+python3 - "$base" "$qa/pending-invite.json" "$secret_dir/tls-cert.pem" <<'PYTHON'
+import json, ssl, sys, urllib.request, urllib.error
+base, filename, ca = sys.argv[1:]
+code = json.load(open(filename))["activation_code"]
+request = urllib.request.Request(base + "/api/v1/auth/activate",
+    data=json.dumps({"activation_code": code, "password": "Synthetic restore QA password"}).encode(),
+    headers={"Content-Type": "application/json"}, method="POST")
+try:
+    urllib.request.urlopen(request, context=ssl.create_default_context(cafile=ca), timeout=10)
+except urllib.error.HTTPError as exc:
+    assert exc.code == 409 and json.load(exc)["error"] == "invitation_unavailable"
+else:
+    raise AssertionError("Restored invitation must be revoked")
+print("Restored outstanding invitation invalidated")
+PYTHON
 python3 scripts/demo-jobs.py --production --env-file "$envfile" --project "$restore" --base-url "$base/api/v1" --ca-file "$secret_dir/tls-cert.pem"
 printf 'Production TLS, monitoring, restricted roles and backup/restore drill passed.\n'

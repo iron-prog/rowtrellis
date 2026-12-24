@@ -97,7 +97,7 @@ jobs:
           python -c "import json; assert json.load(open('/tmp/dataguard-ready.json'))['status'] == 'ok'"
           curl --fail --silent http://127.0.0.1:8000/health/live
           curl --fail --silent http://127.0.0.1:8080/ | grep -q 'DataGuard'
-          docker compose exec -T db psql -U dataguard -d dataguard -tAc 'SELECT version_num FROM alembic_version' | grep -Fx '20261224_0007'
+          docker compose exec -T db psql -U dataguard -d dataguard -tAc 'SELECT version_num FROM alembic_version' | grep -Fx '20261224_0008'
       - name: Verify synthetic CSV ingestion and business validation
         run: |
           set -euo pipefail
@@ -152,6 +152,7 @@ jobs:
           /tmp/dataguard-browser-qa/bin/python -m pip install playwright==1.62.0
           /tmp/dataguard-browser-qa/bin/python -m playwright install --with-deps chromium
           /tmp/dataguard-browser-qa/bin/python scripts/demo-dashboard.py
+          /tmp/dataguard-browser-qa/bin/python scripts/demo-onboarding.py
       - name: Verify restart and persistent database schema
         run: |
           set -euo pipefail
@@ -177,7 +178,7 @@ jobs:
           cmp /tmp/dataguard-approval-smoke/head.json /tmp/dataguard-restarted-head.json
           docker compose exec -T api dataguard decision-report --decision-id "$DECISION_ID" > /tmp/dataguard-restarted-decision.json
           cmp /tmp/dataguard-approval-smoke/delta-decision.json /tmp/dataguard-restarted-decision.json
-          docker compose exec -T db psql -U dataguard -d dataguard -tAc 'SELECT version_num FROM alembic_version' | grep -Fx '20261224_0007'
+          docker compose exec -T db psql -U dataguard -d dataguard -tAc 'SELECT version_num FROM alembic_version' | grep -Fx '20261224_0008'
           python3 scripts/demo-jobs.py
       - name: Logs on failure
         if: failure()

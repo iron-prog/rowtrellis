@@ -12,7 +12,7 @@ from sqlalchemy import Connection, delete, func, insert, select, update
 from sqlalchemy.dialects.postgresql import insert as upsert
 
 from dataguard.ingestion.types import IngestionError
-from dataguard.models import Account, AuthSession, Workspace, WorkspaceMember
+from dataguard.models import Account, AuthSession, Workspace, WorkspaceInvitation, WorkspaceMember
 from dataguard.validation.service import audit
 
 Role = Literal["admin", "contributor", "reviewer", "viewer"]
@@ -283,6 +283,15 @@ def set_active(conn: Connection, account_id: UUID, active: bool) -> None:
     )
     if not active:
         conn.execute(
+            update(WorkspaceInvitation)
+            .where(
+                WorkspaceInvitation.issuer_id == account_id,
+                WorkspaceInvitation.accepted_at.is_(None),
+                WorkspaceInvitation.revoked_at.is_(None),
+            )
+            .values(revoked_at=now(conn))
+        )
+        conn.execute(
             update(AuthSession)
             .where(AuthSession.account_id == account_id, AuthSession.revoked_at.is_(None))
             .values(revoked_at=now(conn))
@@ -349,6 +358,17 @@ def set_member(
         if not others:
             raise AccessError(409, "last_admin", "Workspace must retain an active administrator")
     if existing != role:
+        if existing == "admin" and role != "admin":
+            conn.execute(
+                update(WorkspaceInvitation)
+                .where(
+                    WorkspaceInvitation.workspace_id == workspace_id,
+                    WorkspaceInvitation.issuer_id == account_id,
+                    WorkspaceInvitation.accepted_at.is_(None),
+                    WorkspaceInvitation.revoked_at.is_(None),
+                )
+                .values(revoked_at=now(conn))
+            )
         if role is None:
             conn.execute(
                 delete(WorkspaceMember).where(

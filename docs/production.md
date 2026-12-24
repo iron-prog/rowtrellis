@@ -1,7 +1,8 @@
 # Production deployment and operational runbook
 
-Phase 9 (0.9.0) adds a separate, single-host deployment candidate. The database
-schema stays at revision `20261224_0007`; there is no Phase 9 schema migration.
+Phase 9 introduced a separate, single-host deployment candidate. Phase 10 (0.10.0)
+adds customer invitations in the additive migration `20261224_0008`. Existing
+datasets and accounts are unchanged.
 The existing development deployment and all business workflows remain supported.
 This is not a managed SaaS, high-availability cluster or security certification.
 
@@ -53,16 +54,20 @@ It does not establish public trust in the certificate chain.
 
 The first start creates an independent database and files volume. Do not import
 development volumes. The migration container must succeed before runtime starts.
-To provision the first user, run:
+For a new customer, use an invitation rather than sharing a password:
 
 ```sh
-docker compose --env-file .env.production -f compose.production.yaml exec -it api dataguard create-user --username admin --display-name "Workspace administrator"
-docker compose --env-file .env.production -f compose.production.yaml exec -T api dataguard bootstrap-workspace --workspace-slug demo --workspace-name Demo --admin-user-id ACCOUNT_UUID
+docker compose --env-file .env.production -f compose.production.yaml exec -T api dataguard invite-customer \
+  --workspace-slug pilot --workspace-name "Pilot Customer" \
+  --username pilot-admin --display-name "Pilot Administrator"
 ```
 
-Use the actual account ID printed by create-user and a strong unique password
-of at least 15 characters; there are no default users. The admin then provisions
-members using the dashboard. Production Swagger, Redoc and OpenAPI are disabled.
+Send the returned private activation code securely to the intended recipient.
+They activate via the dashboard and set their own password. Codes are single-use.
+Do not print or save codes in CI logs, public tickets or analytics. Legacy
+`create-user` and `bootstrap-workspace` remain available to trusted operators
+for existing installations. See [customer onboarding](customer-onboarding.md).
+Production Swagger, Redoc and OpenAPI are disabled.
 
 ## Prepare a real host
 
@@ -188,14 +193,17 @@ docker compose --env-file .env.restore -f compose.production.yaml -p dataguard-r
 Restore verifies the schema and archive before admitting traffic, requires an
 empty application schema and storage, restores data as the migration owner,
 revalidates referenced originals and reapplies migration marker protection.
-It invalidates all browser sessions and clears process heartbeats, preserving
+It invalidates all browser sessions and outstanding invitation codes and clears process heartbeats, preserving
 durable jobs and previously authorized pending work; expired claims follow
 normal lease recovery. The target may be partially restored if an operation
 fails: do not start it. Investigate and use a new isolated fresh target if
 necessary. The source is not modified by recovery. Confirm actual user login,
 dataset head and original download, review/audit history and job processing
 before switching traffic. Backups do not contain new host credentials,
-TLS certs or monitoring history.
+TLS certs or monitoring history. Backups are revision-specific: restore a Phase 9
+bundle using the Phase 9 code and isolated recovery volumes, then upgrade that
+recovered installation to Phase 10. Do not manually edit the backup manifest or
+revision marker to bypass the schema check.
 
 ## Release verification
 
@@ -208,7 +216,8 @@ secrets and local TLS certificates, checks HTTPS and security headers, blocked
 metrics/docs, actual Prometheus scrape, restricted DB role, durable job flow
 with worker restart, then stops writers, exports, restores into a new database
 with different credentials, compares business row fingerprints and runs the
-synthetic workflow again. It removes only those QA projects and their volumes.
+synthetic workflow again. It also verifies an outstanding invitation restored
+from the backup cannot be redeemed. It removes only those QA projects and their volumes.
 Default QA ports 18443 and 19090 must be free; override with
 `DATAGUARD_QA_HTTPS_PORT` and `DATAGUARD_QA_PROMETHEUS_PORT` if necessary.
 The existing development stack is unaffected.

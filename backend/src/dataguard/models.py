@@ -625,6 +625,36 @@ class AuthSession(Identity, Created, Base):
     )
 
 
+class WorkspaceInvitation(Identity, Created, Base):
+    """Single-use enrollment of a new installation identity."""
+
+    __tablename__ = "workspace_invitations"
+    workspace_id: Mapped[UUID] = mapped_column(ForeignKey("workspaces.id"), nullable=False)
+    issuer_id: Mapped[UUID | None] = mapped_column(ForeignKey("accounts.id"))
+    username: Mapped[str] = mapped_column(String(64), nullable=False)
+    display_name: Mapped[str] = mapped_column(String(160), nullable=False)
+    role: Mapped[str] = mapped_column(String(16), nullable=False)
+    token_digest: Mapped[str] = mapped_column(String(64), nullable=False, unique=True)
+    expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    revoked_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    accepted_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    accepted_account_id: Mapped[UUID | None] = mapped_column(ForeignKey("accounts.id"))
+    __table_args__ = (
+        CheckConstraint("username ~ '^[a-z0-9][a-z0-9._-]{2,63}$'", name="username"),
+        CheckConstraint("length(btrim(display_name)) > 0", name="display_name"),
+        CheckConstraint("role IN ('admin','contributor','reviewer','viewer')", name="role"),
+        CheckConstraint("issuer_id IS NOT NULL OR role = 'admin'", name="initial_admin"),
+        CheckConstraint("token_digest ~ '^[0-9a-f]{64}$'", name="token_digest"),
+        CheckConstraint("expires_at > created_at", name="expiry"),
+        CheckConstraint("(accepted_at IS NULL) = (accepted_account_id IS NULL)", name="acceptance"),
+        CheckConstraint(
+            "accepted_at IS NULL OR (revoked_at IS NULL AND accepted_at < expires_at)",
+            name="terminal_state",
+        ),
+        Index("ix_workspace_invitations_workspace_created", "workspace_id", "created_at", "id"),
+    )
+
+
 class JobSchedule(Identity, Created, Base):
     __tablename__ = "job_schedules"
     workspace_id: Mapped[UUID] = mapped_column(ForeignKey("workspaces.id"), nullable=False)

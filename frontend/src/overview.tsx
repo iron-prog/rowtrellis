@@ -25,6 +25,7 @@ export function Overview() {
       const c = data.submission_counts;
       const pending = (c.ready ?? 0) + (c.review ?? 0);
       return <>
+        {!data.snapshots&&<div className="getting-started-callout"><div><strong>Set up your first accepted dataset</strong><p>Follow the guided setup from contract to reviewed snapshot.</p></div><Button kind="primary" onClick={()=>navigate({page:'onboarding'})}>Open getting started</Button></div>}
         <div className="metrics four">
           <Metric title="Datasets" value={data.datasets} detail={`${fmt(data.suppliers)} suppliers`} />
           <Metric title="Submissions" value={data.submissions} detail="All incoming feeds" />

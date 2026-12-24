@@ -124,7 +124,7 @@ def test_schema_errors_are_redacted():
         schema = client.get("/openapi.json").json()
         assert schema["components"]["securitySchemes"]["BearerSession"]["scheme"] == "bearer"
         for path, operations in schema["paths"].items():
-            if path.startswith("/v1/") and path != "/v1/auth/login":
+            if path.startswith("/v1/") and path not in {"/v1/auth/login", "/v1/auth/activate"}:
                 assert all("security" in operation for operation in operations.values())
 
 

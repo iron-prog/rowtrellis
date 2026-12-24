@@ -289,3 +289,37 @@ environment:
   monitoring and recovery orchestration. The online dependency audit and real
   host TLS/firewall, alert delivery, image security and load/penetration tests
   are separate release gates. See [production runbook](production.md).
+
+## Phase 10 — customer onboarding and pilot launch
+
+- Full native PostgreSQL regression: 409 backend tests passed, 92.56%
+  branch-aware coverage (90% required). A focused recheck of the final
+  onboarding, authentication and foundation code passed 51 tests, including
+  the 17 new onboarding cases. Ruff lint/format and strict mypy passed.
+- Onboarding covers expiring, single-use codes, simultaneous redemption,
+  revocation/reissue, rollback, identity conflicts, disabled/demoted issuers,
+  workspace and role isolation, and transactional dataset setup. The additive
+  0007 → 0008 upgrade preserves existing workspace, membership and audit
+  records. Onboarding progress follows the actual staged/validated/compared
+  submission and explicitly accepted snapshot, including durable job processing.
+- Frontend: 40 tests across six files, TypeScript check and production Vite
+  build passed. The browser journey covers activation, invitations, starter
+  downloads, distinct contributor/reviewer accounts, first acceptance and
+  mobile layout; it is included in Compose CI and must pass on the local stack.
+- Native production-mode PostgreSQL drill verified restricted DDL and owner
+  privileges, operator enrollment, replay denial, a first explicitly approved
+  snapshot, cross-workspace denial, metrics authorization and disabled docs.
+  Real PostgreSQL dump/archive/restore into a separate target via the production
+  backup/restore routines preserved the accepted head and original upload bytes;
+  pending invitations and existing sessions were invalidated after recovery.
+- Docker is unavailable and the installed Chromium path lacks the browser
+  executable in the verification environment. No new Docker/nginx/Prometheus or
+  interactive browser pass is claimed. Run the actual production smoke and both
+  dashboard browser scripts locally or in CI. Tests used the installed Python
+  environment rather than a fresh online dependency installation; the Phase 10
+  lockfile change only bumps the editable project version, preserving local
+  dependency corrections. Verify a fresh locked build before release.
+- The product page is informational; enrollment is invitation-only. No public
+  registration, automated billing, email dispatch, or live customer deployment
+  was performed. See the [pilot launch checklist](pilot-launch.md) for go/no-go
+  requirements before admitting real customer data.

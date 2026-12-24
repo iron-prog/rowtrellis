@@ -20,7 +20,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
-SCHEMA = "20261224_0007"
+SCHEMA = "20261224_0008"
 FORMAT = 1
 SECRET_NAMES = ("db-admin", "db-owner", "db-app", "metrics-token")
 BUNDLE_FILES = ("database.dump", "originals.tar")
@@ -262,6 +262,8 @@ def restore_backup(compose: Compose, directory: Path) -> None:
     # liveness. Durable work remains; stale claims use ordinary lease recovery.
     compose.sql(
         "BEGIN; TRUNCATE auth_sessions, processing_nodes; "
+        "UPDATE workspace_invitations SET revoked_at=clock_timestamp() "
+        "WHERE accepted_at IS NULL AND revoked_at IS NULL; "
         "UPDATE processing_jobs SET lease_until=clock_timestamp() WHERE status='running'; "
         "REVOKE INSERT, UPDATE, DELETE, TRUNCATE, REFERENCES, TRIGGER "
         "ON TABLE alembic_version FROM dataguard_app; "

@@ -9,12 +9,17 @@ import { Datasets, Suppliers } from './catalog';
 import { DatasetView, SubmissionView } from './workflow';
 import { AccountSettings, AuditLog, Members } from './settings';
 import { Jobs } from './jobs';
+import { Activation } from './enrollment';
+import { Onboarding } from './onboarding';
+import { ProductPage } from './product';
 
 const publicApi=new ApiClient();
 function Brand(){return <div className="brand"><div className="brand-mark" aria-hidden="true"><i/><i/><i/></div><div>DataGuard<span>Data quality workspace</span></div></div>;}
 function Login({onLogin,reason}:{onLogin:(s:Session)=>void;reason:string}){
   const [username,setUsername]=useState('');const [password,setPassword]=useState('');
   const action=useAction();
+  const [activate,setActivate]=useState(false);
+  const [activationNotice,setActivationNotice]=useState('');
   return <main className="login-page">
     <aside className="login-aside"><Brand/><div className="login-aside-body">
       <div className="login-visual" aria-hidden="true">
@@ -27,18 +32,24 @@ function Login({onLogin,reason}:{onLogin:(s:Session)=>void;reason:string}){
       <h2>Trust the data you approve.</h2><p>Validate incoming supplier files, review changes, and maintain a reliable history of accepted data.</p>
     </div><div className="login-footer">Self-hosted · Workspace-scoped access</div></aside>
     <div className="login-main"><div className="login-form"><div className="login-mobile-brand"><Brand/></div>
+      {activate?<Activation back={()=>setActivate(false)} activated={name=>{setUsername(name);setPassword('');setActivationNotice('Account activated. Sign in with your chosen password.');setActivate(false);}}/>:<>
       <h1>Sign in</h1><p>Access your DataGuard workspace.</p>
+      {activationNotice&&<Notice tone="success">{activationNotice}</Notice>}
       {reason&&<Notice>{reason}</Notice>}
       <form onSubmit={e=>{e.preventDefault();action.run(signal=>publicApi.json<Session>('/auth/login',{method:'POST',signal,body:{username:username.trim(),password}}),session=>{setPassword('');onLogin(session);});}}>
         <Field label="Username"><input required maxLength={64} autoComplete="username" value={username} onChange={e=>setUsername(e.target.value)} disabled={action.busy} placeholder="Your username"/></Field>
         <Field label="Password"><input required maxLength={128} type="password" autoComplete="current-password" value={password} onChange={e=>setPassword(e.target.value)} disabled={action.busy} placeholder="Your password"/></Field>
         <ErrorBox error={action.error}/><Button kind="primary" type="submit" disabled={action.busy||!username.trim()||!password}>{action.busy?'Signing in…':'Sign in'}</Button>
-      </form><p className="login-help">Need access? Ask your DataGuard administrator to provision an account.</p>
+      </form><p className="login-help">Have a private invitation code?</p><Button kind="ghost" onClick={()=>{setPassword('');setActivationNotice('');action.clear();setActivate(true);}} disabled={action.busy}>Activate invitation</Button>
+      <p className="login-help">Need access? Contact your DataGuard administrator. <a href="/product">About DataGuard</a></p></>}
     </div></div>
   </main>;
 }
 
 export function App(){
+  return typeof window!=='undefined'&&window.location.pathname==='/product'?<ProductPage/>:<SessionApp/>;
+}
+function SessionApp(){
   const [session,setSession]=useState<Session|null>(null);
   const active=useRef<Session|null>(null);
   const [reason,setReason]=useState('');
@@ -83,8 +94,8 @@ function Authenticated({api,logout,signedOut}:{api:ApiClient;logout:()=>void;sig
   </>}</Result>;
 }
 type WorkspacePages=ReturnType<typeof usePage<Workspace>>;
-const links: {title:string;page:'overview'|'datasets'|'suppliers'|'review'|'snapshots'|'audit'|'members'|'account'|'jobs';symbol:string;permission?:Permission}[]=[
-  {title:'Overview',page:'overview',symbol:'◫'},{title:'Suppliers',page:'suppliers',symbol:'◈'},
+const links: {title:string;page:'overview'|'datasets'|'suppliers'|'review'|'snapshots'|'audit'|'members'|'account'|'jobs'|'onboarding';symbol:string;permission?:Permission}[]=[
+  {title:'Overview',page:'overview',symbol:'◫'},{title:'Getting started',page:'onboarding',symbol:'↗'},{title:'Suppliers',page:'suppliers',symbol:'◈'},
   {title:'Datasets',page:'datasets',symbol:'▤'},{title:'Review queue',page:'review',symbol:'✓'},
   {title:'Snapshots',page:'snapshots',symbol:'▧'},{title:'Jobs',page:'jobs',symbol:'◷'},
   {title:'Audit log',page:'audit',symbol:'≡',permission:'audit'},{title:'Members',page:'members',symbol:'♙',permission:'manage'},
@@ -122,7 +133,7 @@ function WorkspaceView({api,account,selected,workspaces,choose,logout,signedOut,
           <ScopeProvider value={context}>
             <div key={JSON.stringify(route)+':'+context.workspace.role} className="page-content">
               {routePermission&&!can(context.workspace.role,routePermission)?<Empty title="Access not permitted" detail="Your current workspace role does not permit this page."/>:
-                route.page==='overview'?<Overview/>:route.page==='suppliers'?<Suppliers/>:route.page==='datasets'?<Datasets initialSupplier={route.supplierId}/>:route.page==='review'?<Datasets tab="review"/>:route.page==='snapshots'?<Datasets tab="snapshots"/>:route.page==='dataset'?<DatasetView id={route.datasetId} tab={route.tab}/>:route.page==='submission'?<SubmissionView datasetId={route.datasetId} submissionId={route.submissionId}/>:route.page==='jobs'?<Jobs/>:route.page==='members'?<Members/>:route.page==='audit'?<AuditLog/>:<AccountSettings signedOut={signedOut}/>}
+                route.page==='overview'?<Overview/>:route.page==='onboarding'?<Onboarding initialDatasetId={route.datasetId}/>:route.page==='suppliers'?<Suppliers/>:route.page==='datasets'?<Datasets initialSupplier={route.supplierId}/>:route.page==='review'?<Datasets tab="review"/>:route.page==='snapshots'?<Datasets tab="snapshots"/>:route.page==='dataset'?<DatasetView id={route.datasetId} tab={route.tab}/>:route.page==='submission'?<SubmissionView datasetId={route.datasetId} submissionId={route.submissionId}/>:route.page==='jobs'?<Jobs/>:route.page==='members'?<Members/>:route.page==='audit'?<AuditLog/>:<AccountSettings signedOut={signedOut}/>}
             </div>
           </ScopeProvider>:null}
       </main>
