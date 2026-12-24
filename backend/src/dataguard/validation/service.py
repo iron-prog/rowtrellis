@@ -41,12 +41,14 @@ def audit(
     entity_type: str,
     entity_id: UUID,
     details: dict[str, Any],
+    *,
+    actor: str = "local-cli",
 ) -> None:
     conn.execute(
         insert(AuditEvent).values(
             id=uuid4(),
             workspace_id=workspace_id,
-            actor="local-cli",
+            actor=actor,
             action=action,
             entity_type=entity_type,
             entity_id=entity_id,
@@ -64,7 +66,7 @@ def publish_contract(conn: Connection, dataset_id: UUID, contract: Contract) -> 
         select(Supplier.workspace_id)
         .join(Dataset, Dataset.supplier_id == Supplier.id)
         .where(Dataset.id == dataset_id)
-        .with_for_update(of=Dataset)
+        .with_for_update(of=Dataset, key_share=True)
     ).scalar_one_or_none()
     if workspace is None:
         raise IngestionError("unknown_dataset", "Dataset does not exist")
@@ -280,7 +282,7 @@ def validate_submission(conn: Connection, submission_id: UUID, contract_id: UUID
     conn.execute(
         update(Submission)
         .where(Submission.id == submission_id)
-        .values(status=STATUS_BY_OUTCOME[result.outcome])
+        .values(status=STATUS_BY_OUTCOME[result.outcome], latest_validation_run_id=run_id)
     )
     audit(
         conn,

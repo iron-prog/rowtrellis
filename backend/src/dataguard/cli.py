@@ -10,6 +10,13 @@ from uuid import UUID
 from pydantic import ValidationError
 from sqlalchemy.exc import SQLAlchemyError
 
+from dataguard.approval.history import (
+    current_snapshot,
+    review_queue,
+    snapshot_history,
+    snapshot_report,
+)
+from dataguard.approval.service import decide, decision_report
 from dataguard.comparison.service import comparison_report, create_comparison
 from dataguard.config import Settings
 from dataguard.db import build_engine, database_ready
@@ -22,7 +29,8 @@ from dataguard.validation.service import publish_contract, validate_submission, 
 
 def _parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
-        prog="dataguard", description="Local supplier ingestion, validation and comparison"
+        prog="dataguard",
+        description="Local supplier ingestion, validation, comparison and approval",
     )
     commands = parser.add_subparsers(dest="command", required=True)
     setup = commands.add_parser("init-dataset", help="Create or retrieve a local dataset")
@@ -69,6 +77,40 @@ def _parser() -> argparse.ArgumentParser:
     history.add_argument(
         "--include-values", action="store_true", help="Include private before/after values"
     )
+    approve = commands.add_parser(
+        "approve", help="Approve a reviewed comparison and promote a snapshot"
+    )
+    approve.add_argument("--comparison-id", type=UUID, required=True)
+    approve.add_argument("--actor", required=True)
+    approve.add_argument("--note")
+    approve.add_argument("--acknowledge-warnings", action="store_true")
+    reject = commands.add_parser("reject", help="Reject a submission with an explicit reason")
+    target = reject.add_mutually_exclusive_group(required=True)
+    target.add_argument("--comparison-id", type=UUID)
+    target.add_argument("--run-id", type=UUID)
+    reject.add_argument("--actor", required=True)
+    reject.add_argument("--note", required=True)
+    decision = commands.add_parser("decision-report", help="Retrieve a final review decision")
+    decision.add_argument("--decision-id", type=UUID, required=True)
+    for name, help_text in (
+        ("review-queue", "List pending submissions"),
+        ("snapshot-history", "List accepted snapshots"),
+    ):
+        page = commands.add_parser(name, help=help_text)
+        page.add_argument("--dataset-id", type=UUID, required=True)
+        page.add_argument("--limit", type=int, default=50)
+        page.add_argument("--offset", type=int, default=0)
+    current = commands.add_parser("snapshot-head", help="Read the current accepted snapshot")
+    current.add_argument("--dataset-id", type=UUID, required=True)
+    snapshot = commands.add_parser(
+        "snapshot-report", help="Retrieve a historical accepted snapshot"
+    )
+    snapshot.add_argument("--snapshot-id", type=UUID, required=True)
+    snapshot.add_argument(
+        "--include-values", action="store_true", help="Include private canonical rows"
+    )
+    snapshot.add_argument("--limit", type=int, default=100)
+    snapshot.add_argument("--after-key")
     return parser
 
 
@@ -134,9 +176,47 @@ def main(argv: list[str] | None = None) -> int:
                     result = comparison_report(
                         conn, comparison_id, include_values=args.include_values
                     )
-                else:
+                elif args.command == "comparison-report":
                     result = comparison_report(
                         conn, args.comparison_id, include_values=args.include_values
+                    )
+                elif args.command == "approve":
+                    result = decide(
+                        conn,
+                        decision="approved",
+                        actor=args.actor,
+                        note=args.note,
+                        comparison_id=args.comparison_id,
+                        acknowledge_warnings=args.acknowledge_warnings,
+                    )
+                elif args.command == "reject":
+                    result = decide(
+                        conn,
+                        decision="rejected",
+                        actor=args.actor,
+                        note=args.note,
+                        comparison_id=args.comparison_id,
+                        run_id=args.run_id,
+                    )
+                elif args.command == "decision-report":
+                    result = decision_report(conn, args.decision_id)
+                elif args.command == "review-queue":
+                    result = review_queue(
+                        conn, args.dataset_id, limit=args.limit, offset=args.offset
+                    )
+                elif args.command == "snapshot-history":
+                    result = snapshot_history(
+                        conn, args.dataset_id, limit=args.limit, offset=args.offset
+                    )
+                elif args.command == "snapshot-head":
+                    result = current_snapshot(conn, args.dataset_id)
+                else:
+                    result = snapshot_report(
+                        conn,
+                        args.snapshot_id,
+                        include_values=args.include_values,
+                        limit=args.limit,
+                        after_key=args.after_key,
                     )
         finally:
             engine.dispose()

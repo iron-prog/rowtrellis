@@ -15,14 +15,14 @@ or remove accepted data.
 | `--snapshot-id ID` | Explicit accepted snapshot in the same dataset; may be an older snapshot |
 | `--reference-id ID` | Explicit same-dataset unapproved comparison proposal with nonblocked projected validation |
 
-Preview references enable testing historical comparison before Phase 5 introduces
-approval. They never become accepted, even when their projection passes. The
+Preview references enable testing alternative historical comparisons independently
+of approval. They never become accepted, even when their projection passes. The
 report captures baseline kind (`initial`, `accepted`, `preview`), baseline ID,
 and accepted head ID at the time of comparison. A historical accepted snapshot
-may differ from the captured current head. The future approval workflow must
-verify a comparison against the *current* accepted head or a genuine initial
-comparison with no head, reject preview references for approval, and apply a
-review policy before replacing accepted data.
+may differ from the captured current head. The Phase 5 approval workflow verifies
+a comparison against the *current* accepted head or a genuine initial comparison
+with no head, rejects previews for approval, and applies a review policy before
+replacing accepted data.
 
 Validation is explicitly bound to the exact normalized rows, source-row locations,
 conversion findings, mapping, original SHA-256 metadata and feed mode by a
@@ -51,7 +51,10 @@ rules and requiredness are allowed, because the entire proposed dataset is valid
 under the candidate contract. Renames, field additions/removals, type changes and
 primary-key changes require a separate schema-migration policy (not guessed).
 Accepted snapshot records must use canonical record keys and a supported contract.
-Old placeholder snapshots or malformed references fail closed. The legacy snapshot schema does not carry a materialization digest or originating submission ID for each carried row; accepted snapshot completeness relies on the trusted database/approval workflow. Phase 5 must link each promoted snapshot to its verified comparison and preserve row provenance.
+Old placeholder snapshots or malformed references fail closed. The legacy snapshot
+schema does not carry a materialization digest or originating submission ID for
+each carried row. Phase 5 links each promoted snapshot to its verified comparison
+and preserves row provenance; promotion from unreconciled legacy heads is refused.
 
 ## Feed semantics
 
@@ -110,5 +113,4 @@ preview chain, or `--snapshot-id SNAPSHOT_UUID` for an older accepted snapshot.
 `dataguard comparison-report --comparison-id COMPARISON_UUID` retrieves the report;
 append `--include-values` only when needed for trusted local review.
 
-Phase 5 will add human approval/rejection, stale-head protection, accepted snapshot
-promotion and atomic pointer movement; Phase 4 deliberately cannot do those things.
+See [approval.md](approval.md) for the separate Phase 5 human decision and promotion workflow. Comparing alone never approves or changes the accepted head.

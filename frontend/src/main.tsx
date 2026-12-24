@@ -36,7 +36,7 @@ function App() {
         {health && !loading && <p>Backend version: {health.version}</p>}
         <button type="button" disabled={loading} onClick={() => setAttempt((n) => n + 1)}>Check again</button>
       </section>
-      <p className="note">CSV/XLSX ingestion, contract validation and historical comparison are available through the local CLI. Browser uploads and approvals are not available yet.</p>
+      <p className="note">CSV/XLSX ingestion, validation, historical comparison and approval are available through the local CLI. Browser-based data access is not available yet.</p>
     </main>
   );
 }

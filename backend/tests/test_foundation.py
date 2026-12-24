@@ -13,8 +13,8 @@ from dataguard.models import Base
 
 
 def test_version():
-    assert __version__ == "0.4.0"
-    assert SCHEMA_REVISION == "20261224_0004"
+    assert __version__ == "0.5.0"
+    assert SCHEMA_REVISION == "20261224_0005"
 
 
 def test_url_safe_password():

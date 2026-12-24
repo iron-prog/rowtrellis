@@ -162,3 +162,97 @@ def test_comparison_commands(capsys):
         assert json.loads(capsys.readouterr().out)["comparison_id"] == str(ident)
         assert main(["comparison-report", "--comparison-id", str(ident), "--include-values"]) == 0
         assert report.call_args.kwargs["include_values"] is True
+
+
+def test_approval_and_snapshot_commands(capsys):
+    engine, comparison, run, dataset, ident = MagicMock(), uuid4(), uuid4(), uuid4(), uuid4()
+    with (
+        patch("dataguard.cli.build_engine", return_value=engine),
+        patch("dataguard.cli.database_ready", return_value=True),
+        patch("dataguard.cli.decide", return_value={"decision_id": str(ident)}) as decide,
+        patch(
+            "dataguard.cli.decision_report", return_value={"decision_id": str(ident)}
+        ) as decision,
+        patch("dataguard.cli.review_queue", return_value={"pending": []}) as queue,
+        patch("dataguard.cli.snapshot_history", return_value={"snapshots": []}) as history,
+        patch("dataguard.cli.current_snapshot", return_value={"snapshot_id": str(ident)}) as head,
+        patch("dataguard.cli.snapshot_report", return_value={"snapshot_id": str(ident)}) as report,
+    ):
+        assert (
+            main(
+                [
+                    "approve",
+                    "--comparison-id",
+                    str(comparison),
+                    "--actor",
+                    "me",
+                    "--note",
+                    "reviewed",
+                    "--acknowledge-warnings",
+                ]
+            )
+            == 0
+        )
+        assert decide.call_args.kwargs == {
+            "decision": "approved",
+            "comparison_id": comparison,
+            "actor": "me",
+            "note": "reviewed",
+            "acknowledge_warnings": True,
+        }
+        assert json.loads(capsys.readouterr().out)["decision_id"] == str(ident)
+        assert main(["reject", "--run-id", str(run), "--actor", "me", "--note", "bad data"]) == 0
+        assert (
+            decide.call_args.kwargs["decision"] == "rejected"
+            and decide.call_args.kwargs["run_id"] == run
+        )
+        assert (
+            main(
+                [
+                    "reject",
+                    "--comparison-id",
+                    str(comparison),
+                    "--actor",
+                    "me",
+                    "--note",
+                    "bad data",
+                ]
+            )
+            == 0
+        )
+        assert decide.call_args.kwargs["comparison_id"] == comparison
+        assert main(["decision-report", "--decision-id", str(ident)]) == 0
+        assert decision.call_args.args[1] == ident
+        assert (
+            main(["review-queue", "--dataset-id", str(dataset), "--limit", "3", "--offset", "2"])
+            == 0
+        )
+        assert queue.call_args.args[1] == dataset and queue.call_args.kwargs == {
+            "limit": 3,
+            "offset": 2,
+        }
+        assert main(["snapshot-history", "--dataset-id", str(dataset)]) == 0
+        assert history.call_args.args[1] == dataset
+        assert main(["snapshot-head", "--dataset-id", str(dataset)]) == 0
+        assert head.call_args.args[1] == dataset
+        assert (
+            main(
+                [
+                    "snapshot-report",
+                    "--snapshot-id",
+                    str(ident),
+                    "--include-values",
+                    "--limit",
+                    "5",
+                    "--after-key",
+                    "a" * 64,
+                ]
+            )
+            == 0
+        )
+        assert report.call_args.args[1] == ident
+        assert report.call_args.kwargs == {
+            "include_values": True,
+            "limit": 5,
+            "after_key": "a" * 64,
+        }

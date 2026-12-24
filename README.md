@@ -1,6 +1,6 @@
-# DataGuard — Phase 4
+# DataGuard — Phase 5
 
-DataGuard is a working name for a self-hosted supplier data validation and approval platform. The current local-development release supports CSV/XLSX ingestion, immutable contracts, business validation, historical comparison and proposed datasets. Its foundation includes a versioned PostgreSQL schema, FastAPI readiness API, React status page, locked dependencies, Docker Compose and CI. It is not a finished data quality product.
+DataGuard is a working name for a self-hosted supplier data validation and approval platform. The current local-development release supports CSV/XLSX ingestion, immutable contracts, business validation, historical comparison, explicit approval and immutable accepted snapshot history. Its foundation includes a versioned PostgreSQL schema, FastAPI readiness API, React status page, locked dependencies, Docker Compose and CI. It is not a finished data quality product.
 
 ## Start with Docker
 
@@ -121,7 +121,35 @@ Revalidate any pre-Phase-4 submission to capture its input fingerprint.
 
 See the [historical comparison specification](docs/comparison.md) for a detailed
 description of baseline selection, full/delta rules, digests, privacy, and
-projection validation. Phase 4 never changes accepted history.
+projection validation. A comparison never changes accepted history by itself.
+
+## Phase 5 approval and snapshot management
+
+After reviewing the comparison, a trusted local operator may issue an explicit
+approval or rejection. Approval verifies the latest validation and contract,
+compares against the actual accepted head (not a preview), recomputes evidence
+and atomically writes the decision, versioned snapshot, original row provenance
+and accepted pointer. Rejection is terminal and cannot move the head. Warnings
+require acknowledgement and a note; hard errors cannot be overridden.
+
+```sh
+docker compose exec -T api dataguard review-queue --dataset-id DATASET_UUID
+docker compose exec -T api dataguard approve --comparison-id COMPARISON_UUID --actor operator --note "Reviewed"
+docker compose exec -T api dataguard snapshot-history --dataset-id DATASET_UUID
+docker compose exec -T api dataguard snapshot-head --dataset-id DATASET_UUID
+```
+
+For a complete synthetic demo (fresh dataset; three accepted versions and a rejected stale proposal):
+
+```sh
+./scripts/demo-approval.sh
+```
+
+See [approval and snapshot management](docs/approval.md) for warning
+acknowledgement, rejection, report pagination, stale baseline protection,
+migration and explicit restore semantics. The operator identity is self-reported
+by a trusted local CLI caller, not authenticated.
+
 
 ## Verification
 
@@ -172,8 +200,8 @@ npm run build
 
 ## Scope and safety
 
-- Local CLI ingestion, staging, contract publishing, business validation and historical comparison are implemented. No remote uploads, business-data HTTP endpoints, authentication, role management, schedulers or approval service are implemented yet.
-- The schema enforces same-dataset lineage and basic result/approval integrity; future service code must enforce lifecycle transitions, version immutability, and atomic acceptance.
+- Local CLI ingestion, staging, contract publishing, business validation, comparison, approval/rejection and snapshot history are implemented. No remote uploads, business-data HTTP endpoints, authentication, role management or schedulers are implemented yet.
+- The service and database enforce same-dataset lineage, review rules, atomic snapshot acceptance and forward-only heads for Phase 5 versions. Database administrators remain trusted; this is not authorization.
 - Ports are bound to loopback; do not expose this development stack directly to the public internet or use it for real customer data yet.
 - See [architecture](docs/architecture.md), [verification](docs/verification.md), [contributing](CONTRIBUTING.md), and [security](SECURITY.md).
 

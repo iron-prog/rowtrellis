@@ -9,12 +9,12 @@ function mockResponse(status: number, data: unknown) {
 
 describe('checkHealth', () => {
   it('accepts the current ready response', async () => {
-    const request = mockResponse(200, { status: 'ok', version: '0.4.0' });
-    await expect(checkHealth(request)).resolves.toEqual({ status: 'ok', version: '0.4.0' });
+    const request = mockResponse(200, { status: 'ok', version: '0.5.0' });
+    await expect(checkHealth(request)).resolves.toEqual({ status: 'ok', version: '0.5.0' });
     expect(request).toHaveBeenCalledWith('/api/health/ready', expect.any(Object));
   });
   it('reports database unavailable on 503', async () => {
-    await expect(checkHealth(mockResponse(503, { status: 'unavailable', version: '0.4.0' })))
+    await expect(checkHealth(mockResponse(503, { status: 'unavailable', version: '0.5.0' })))
       .resolves.toMatchObject({ status: 'unavailable' });
   });
   it('rejects mismatched status', async () => {

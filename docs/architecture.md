@@ -14,7 +14,7 @@
 |---|---|
 | workspaces / suppliers / datasets | Organizational ownership and supplier-local dataset slugs |
 | contract_versions | Numbered, dataset-scoped rules |
-| submissions | Original file metadata, SHA-256, full or delta mode |
+| submissions | Original file metadata, SHA-256, full/delta mode, status and latest validation pointer |
 | ingestion_batches | One normalized batch per received submission; mapping, source shape and counts |
 | normalized_records | Source row, canonical JSONB values and typed conversion findings |
 | validation_summaries | Engine version, contract digest and exact issue totals with retained count |
@@ -23,14 +23,14 @@
 | comparison_runs | Captured baseline, validation input and contract digests, change totals and projected validation |
 | comparison_records | Complete proposed canonical dataset, not accepted history |
 | comparison_changes | Bounded old/new change evidence for local review |
-| approvals | Individual decision on a succeeded run; blocked outcomes cannot be approved |
-| snapshots / snapshot_records | Approved snapshots and keyed canonical data |
+| approvals | Final operator decision linked to latest validation and reviewed comparison; warning acknowledgement |
+| snapshots / snapshot_records | Immutable numbered accepted versions, parent and comparison links, original source submission/row |
 | dataset_heads | Current accepted snapshot, one pointer per dataset |
 | audit_events | Operational event trail |
 
 Composite foreign keys prevent using another dataset's submission, contract, baseline or accepted snapshot. Snapshots reference an explicitly approved run; approvals reference the run result and cannot approve blocked or queued runs. JSONB object/domain checks, unique keys and positive values provide additional database-level guardrails.
 
-The schema is **not** an authorization system and does not independently make all rows immutable. The future application must authorize access by workspace, preserve the contract-version immutability enforced by the Phase 3 trigger, preserve accepted snapshots, and update heads transactionally. In a future phase, approval must lock the dataset, verify that the comparison uses the current accepted baseline (or request recomparison), insert an approved snapshot and update the pointer in one transaction. Rules for full vs delta feeds determine comparison semantics; a missing row must not imply deletion unless explicitly allowed.
+The schema is **not** an authorization system and does not independently make all rows immutable. Future authenticated APIs must authorize access by workspace. Phase 5's local service uses submission and dataset locks, verifies the comparison against the current accepted baseline, inserts an immutable approved snapshot and updates the pointer transactionally. Rules for full vs delta feeds determine comparison semantics; a missing row must not imply deletion unless explicitly allowed.
 
 ## API today
 
@@ -102,6 +102,28 @@ migration introduces comparison evidence tables and a nullable fingerprint on
 existing validation summaries; legacy runs require revalidation before comparison.
 Downgrading removes Phase 4 comparison evidence and fingerprints.
 
+## Phase 5 decisions and snapshot promotion
+
+```mermaid
+flowchart TD
+    A[Explicit reviewer decision on validation/comparison] --> B[Lock submission + check latest validation]
+    B --> C{Approve?}
+    C -->|Reject with reason| D[Terminal rejection + audit event]
+    C -->|Approve| E[Lock dataset; verify head/contract and warning policy]
+    E --> F[Recompute reviewed evidence + provenance]
+    F --> G[Insert decision and complete immutable snapshot version]
+    G --> H[Advance dataset head + accepted status + audit]
+    H --> I[Commit atomically]
+    D --> I
+```
+
+The schema links approved snapshots to exact proposals, previous accepted
+versions and source submissions. Both head moves and decision retries are
+serialized. The system preserves all accepted versions, and does not allow
+direct rewinds through the application. The Phase 5 migration preserves legacy
+history without inventing provenance; downgrade refuses to remove real new
+decisions. See [approval.md](approval.md).
+
 ## Remaining decisions
 
-Phase 5 will introduce human approval and accepted snapshot promotion. Auth, secure uploads, storage retention/reconciliation, task processing, and data access endpoints are deliberately absent. We will add a worker only when real processing time and operational needs justify it. No third-party AI or cloud data transmission is needed for this core.
+Auth, secure uploads, storage retention/reconciliation, task processing, and data access endpoints are deliberately absent. We will add a worker only when real processing time and operational needs justify it. No third-party AI or cloud data transmission is needed for this core.

@@ -9,6 +9,7 @@ from sqlalchemy import Connection, insert, select
 
 from dataguard.comparison.engine import (
     ENGINE_VERSION,
+    Comparison,
     Record,
     compare,
     index_rows,
@@ -94,10 +95,16 @@ def load_baseline(
             )
     else:
         source = conn.execute(
-            select(ContractVersion.rules)
+            select(
+                ContractVersion.rules,
+                Snapshot.comparison_id,
+                ComparisonRun.projected_count,
+                ComparisonRun.projected_sha256,
+            )
             .select_from(ContractVersion)
             .join(ValidationRun, ValidationRun.contract_version_id == ContractVersion.id)
             .join(Snapshot, Snapshot.validation_run_id == ValidationRun.id)
+            .outerjoin(ComparisonRun, ComparisonRun.id == Snapshot.comparison_id)
             .where(Snapshot.id == ident, Snapshot.dataset_id == dataset_id)
         ).one_or_none()
         if source is None:
@@ -108,13 +115,29 @@ def load_baseline(
             "incompatible_contract", "Historical key or typed field shape has changed"
         )
     baseline = stored_index(conn, previous, ident, preview=preview)
-    if preview and (
+    if (preview or source.comparison_id is not None) and (
         len(baseline) != source.projected_count or state_digest(baseline) != source.projected_sha256
     ):
         raise IngestionError(
             "invalid_baseline", "Stored proposal does not match its recorded state"
         )
     return baseline
+
+
+def projection_findings(result: Comparison) -> list[dict[str, Any]]:
+    findings = []
+    for finding in result.validation.findings:
+        item = asdict(finding)
+        ordinal = finding.source_row
+        item.pop("source_row")
+        key = result.projection_keys[ordinal - 1] if ordinal is not None else None
+        item.update(
+            projection_ordinal=ordinal,
+            record_key=key,
+            source_row=result.projected[key].source_row if key is not None else None,
+        )
+        findings.append(item)
+    return findings
 
 
 def create_comparison(
@@ -179,12 +202,12 @@ def create_comparison(
         )
     incoming = index_rows(contract, rows, allow_extra=contract.allow_extra_fields)
 
-    # Future approval must use the same dataset lock when moving the accepted head.
+    # Approval uses the same dataset lock when moving the accepted head.
     workspace = conn.execute(
         select(Supplier.workspace_id)
         .join(Dataset, Dataset.supplier_id == Supplier.id)
         .where(Dataset.id == evidence.dataset_id)
-        .with_for_update(of=Dataset)
+        .with_for_update(of=Dataset, key_share=True)
     ).scalar_one()
     head = conn.execute(
         select(DatasetHead.snapshot_id).where(DatasetHead.dataset_id == evidence.dataset_id)
@@ -209,18 +232,6 @@ def create_comparison(
                 )
     result = compare(contract, baseline, incoming, mode)
     counts = result.validation.counts
-    findings = []
-    for finding in result.validation.findings:
-        item = asdict(finding)
-        ordinal = finding.source_row
-        item.pop("source_row")
-        key = result.projection_keys[ordinal - 1] if ordinal is not None else None
-        item.update(
-            projection_ordinal=ordinal,
-            record_key=key,
-            source_row=result.projected[key].source_row if key is not None else None,
-        )
-        findings.append(item)
     ident = uuid4()
     conn.execute(
         insert(ComparisonRun).values(
@@ -251,7 +262,7 @@ def create_comparison(
             projection_error_count=counts["error"],
             projection_warning_count=counts["warning"],
             projection_info_count=counts["info"],
-            projection_findings=findings,
+            projection_findings=projection_findings(result),
         )
     )
     records = sorted(result.projected.values(), key=lambda row: row.key)

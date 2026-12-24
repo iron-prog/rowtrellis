@@ -14,12 +14,19 @@ from alembic import command
 from alembic.config import Config
 from fastapi.testclient import TestClient
 from pydantic import SecretStr
-from sqlalchemy import delete, insert, inspect, select, text, update
+from sqlalchemy import delete, func, insert, inspect, select, text, update
 from sqlalchemy.engine import make_url
 from sqlalchemy.exc import IntegrityError
 
 from dataguard import SCHEMA_REVISION
 from dataguard.api import create_app
+from dataguard.approval.history import (
+    current_snapshot,
+    review_queue,
+    snapshot_history,
+    snapshot_report,
+)
+from dataguard.approval.service import decide, decision_report
 from dataguard.comparison.engine import record_key
 from dataguard.comparison.service import comparison_report, create_comparison
 from dataguard.config import Settings
@@ -1316,3 +1323,588 @@ def test_concurrent_comparisons_are_independent_and_preserve_head(pg, tmp_path):
     finally:
         command.downgrade(cfg, "base")
         command.upgrade(cfg, "head")
+
+
+def approve(conn, comparison, **kwargs):
+    return decide(conn, decision="approved", comparison_id=comparison, actor="Deepak", **kwargs)
+
+
+def accepted_inventory(conn, tmp_path, rows=BASE_ROWS):
+    dataset_id, submission, run_id = compared_feed(conn, tmp_path, rows)
+    proposal_id = create_comparison(conn, run_id)
+    decision = approve(conn, proposal_id)
+    return dataset_id, submission, run_id, proposal_id, UUID(decision["snapshot_id"])
+
+
+def test_approval_full_delta_history_row_lineage_and_idempotency(conn, tmp_path):
+    ident, base_submission, base_run = compared_feed(conn, tmp_path, BASE_ROWS)
+    base = create_comparison(conn, base_run)
+    original = comparison_report(conn, base)
+    assert current_snapshot(conn, ident) == {"dataset_id": str(ident), "snapshot_id": None}
+    queue = review_queue(conn, ident)["pending"]
+    assert queue[0]["comparison_id"] == str(base) and queue[0]["status"] == "ready"
+    accepted = approve(conn, base, note="Reviewed feed")
+    first = UUID(accepted["snapshot_id"])
+    assert accepted["snapshot_version"] == 1 and accepted["decision"] == "approved"
+    assert accepted == approve(conn, base, note="Reviewed feed")
+    assert accepted == decision_report(conn, UUID(accepted["decision_id"]))
+    assert current_snapshot(conn, ident)["snapshot_id"] == str(first)
+    assert review_queue(conn, ident)["pending"] == []
+    assert snapshot_report(conn, first)["state_sha256"] == original["projected_sha256"]
+    assert "records" not in snapshot_report(conn, first)
+    page = snapshot_report(conn, first, include_values=True, limit=2)
+    assert len(page["records"]) == 2 and page["next_after_key"]
+    last = snapshot_report(
+        conn, first, include_values=True, limit=2, after_key=page["next_after_key"]
+    )
+    assert len(last["records"]) == 1 and last["next_after_key"] is None
+    assert all(
+        row["source_submission_id"] == str(base_submission)
+        for row in page["records"] + last["records"]
+    )
+    assert (
+        conn.scalar(select(Submission.status).where(Submission.id == base_submission)) == "accepted"
+    )
+    _, second_submission, delta_run = compared_feed(
+        conn, tmp_path, DELTA_ROWS, mode="delta", dataset_id=ident
+    )
+    delta = create_comparison(conn, delta_run)
+    assert comparison_report(conn, delta)["baseline_snapshot_id"] == str(first)
+    second_decision = approve(conn, delta)
+    second = UUID(second_decision["snapshot_id"])
+    materialization = snapshot_report(conn, second, include_values=True)
+    assert materialization["version"] == 2 and materialization["parent_snapshot_id"] == str(first)
+    assert materialization["row_count"] == 4
+    rows = {item["data"]["sku"]: item for item in materialization["records"]}
+    assert rows["0001"]["data"]["price"] == "11"
+    assert (
+        rows["0002"]["source_submission_id"]
+        == rows["0003"]["source_submission_id"]
+        == str(base_submission)
+    )
+    assert (
+        rows["0004"]["source_submission_id"]
+        == rows["0001"]["source_submission_id"]
+        == str(second_submission)
+    )
+    assert rows["0002"]["source_row"] == 3 and rows["0003"]["source_row"] == 4
+    assert rows["0004"]["source_row"] == 3 and rows["0001"]["source_row"] == 2
+    _, third_submission, full_run = compared_feed(conn, tmp_path, FULL_ROWS, dataset_id=ident)
+    full = create_comparison(conn, full_run)
+    third = UUID(approve(conn, full)["snapshot_id"])
+    assert snapshot_report(conn, third)["parent_snapshot_id"] == str(second)
+    third_rows = snapshot_report(conn, third, include_values=True)["records"]
+    assert {row["data"]["sku"] for row in third_rows} == {"0001", "0003", "0004"}
+    # Full inputs, including unchanged keys, get the new origin.
+    assert all(row["source_submission_id"] == str(third_submission) for row in third_rows)
+    assert snapshot_report(conn, first)["row_count"] == 3
+    assert snapshot_report(conn, second)["row_count"] == 4
+    assert current_snapshot(conn, ident)["version"] == 3
+    hist = snapshot_history(conn, ident, limit=2)
+    assert [item["version"] for item in hist["snapshots"]] == [3, 2]
+    assert hist["head_snapshot_id"] == str(third)
+    assert snapshot_history(conn, ident, offset=hist["next_offset"])["snapshots"][0]["version"] == 1
+    # Retry after newer snapshots exist returns the original decision, not a rewind.
+    assert accepted == approve(conn, base, note="Reviewed feed")
+    assert current_snapshot(conn, ident)["snapshot_id"] == str(third)
+    assert comparison_report(conn, base) == original
+    events = conn.execute(
+        select(AuditEvent.actor, AuditEvent.details).where(AuditEvent.action == "approved")
+    ).all()
+    assert len(events) == 3 and all(item.actor == "Deepak" for item in events)
+    assert all("note" not in item.details for item in events)
+    with pytest.raises(IngestionError, match="cannot be validated"):
+        validate_submission(
+            conn, base_submission, UUID(validation_report(conn, base_run)["contract_id"])
+        )
+
+
+def test_rejection_is_terminal_and_does_not_promote(conn, tmp_path):
+    ident, _, _, _, first = accepted_inventory(conn, tmp_path)
+    _, submission, run_id = compared_feed(conn, tmp_path, FULL_ROWS, dataset_id=ident)
+    proposal = create_comparison(conn, run_id)
+    with pytest.raises(IngestionError, match="requires a reason"):
+        decide(conn, decision="rejected", comparison_id=proposal, actor="Deepak")
+    result = decide(
+        conn, decision="rejected", comparison_id=proposal, actor="Deepak", note="Supplier mismatch"
+    )
+    assert result["snapshot_id"] is None and result["decision"] == "rejected"
+    assert result == decide(
+        conn, decision="rejected", comparison_id=proposal, actor="Deepak", note="Supplier mismatch"
+    )
+    assert current_snapshot(conn, ident)["snapshot_id"] == str(first)
+    assert review_queue(conn, ident)["pending"] == []
+    assert conn.scalar(select(Submission.status).where(Submission.id == submission)) == "rejected"
+    with pytest.raises(IngestionError, match="final decision"):
+        approve(conn, proposal)
+    with pytest.raises(IngestionError, match="final decision"):
+        decide(conn, decision="rejected", comparison_id=proposal, actor="Other", note="Different")
+    with pytest.raises(IngestionError, match="cannot be validated"):
+        validate_submission(conn, submission, UUID(validation_report(conn, run_id)["contract_id"]))
+    assert conn.scalar(select(func.count()).select_from(Snapshot)) == 1
+
+
+def test_reject_blocked_validation_without_comparison(conn, tmp_path):
+    ident, submission, run_id = compared_feed(conn, tmp_path, b"0001,12.50,-1\n")
+    assert review_queue(conn, ident)["pending"][0]["validation_outcome"] == "block"
+    with pytest.raises(IngestionError, match="Approve a comparison"):
+        decide(conn, decision="approved", run_id=run_id, actor="Deepak")
+    result = decide(conn, decision="rejected", run_id=run_id, actor="Deepak", note="Negative stock")
+    assert result["validation_outcome"] == "block" and result["comparison_id"] is None
+    assert current_snapshot(conn, ident)["snapshot_id"] is None
+    assert conn.scalar(select(Submission.status).where(Submission.id == submission)) == "rejected"
+
+
+def test_warning_requires_ack_and_note(conn, tmp_path):
+    ident, _, run_id = compared_feed(
+        conn, tmp_path, b"0001,12.50,-1\n", contract=business_contract(severity="warning")
+    )
+    proposal = create_comparison(conn, run_id)
+    for opts in ({}, {"note": "Reviewed"}, {"acknowledge_warnings": True}):
+        with pytest.raises(IngestionError, match="Acknowledge warnings"):
+            approve(conn, proposal, **opts)
+    result = approve(conn, proposal, acknowledge_warnings=True, note="Known backorder")
+    assert result["warnings_acknowledged"] and result["projection_outcome"] == "review"
+    assert current_snapshot(conn, ident)["snapshot_id"] == result["snapshot_id"]
+
+
+def test_pass_rejects_unnecessary_acknowledgement(conn, tmp_path):
+    _, _, run_id = compared_feed(conn, tmp_path, BASE_ROWS)
+    proposal = create_comparison(conn, run_id)
+    with pytest.raises(IngestionError, match="no warnings"):
+        approve(conn, proposal, acknowledge_warnings=True)
+
+
+def test_concurrent_candidate_becomes_stale_and_explicit_old_head_never_approvable(conn, tmp_path):
+    ident, _, _, _, base = accepted_inventory(conn, tmp_path)
+    _, _, full_run = compared_feed(conn, tmp_path, FULL_ROWS, dataset_id=ident)
+    _, _, delta_run = compared_feed(conn, tmp_path, DELTA_ROWS, mode="delta", dataset_id=ident)
+    full, delta = create_comparison(conn, full_run), create_comparison(conn, delta_run)
+    first = approve(conn, full)
+    with pytest.raises(IngestionError, match="head changed"):
+        approve(conn, delta)
+    older = create_comparison(conn, delta_run, snapshot_id=base)
+    with pytest.raises(IngestionError, match="head changed"):
+        approve(conn, older)
+    fresh = create_comparison(conn, delta_run)
+    result = approve(conn, fresh)
+    assert result["snapshot_version"] == 3 and first["snapshot_version"] == 2
+
+
+def test_preview_and_newer_contract_and_superseded_validation_guards(conn, tmp_path):
+    ident, submission, run_id = compared_feed(conn, tmp_path, BASE_ROWS)
+    initial = create_comparison(conn, run_id)
+    preview = create_comparison(conn, run_id, reference_id=initial)
+    with pytest.raises(IngestionError, match="not a preview"):
+        approve(conn, preview)
+    original = validation_report(conn, run_id)
+    fresh_run = validate_submission(conn, submission, UUID(original["contract_id"]))
+    with pytest.raises(IngestionError, match="latest validation"):
+        approve(conn, initial)
+    with pytest.raises(IngestionError, match="latest validation"):
+        decide(conn, decision="rejected", run_id=run_id, actor="Deepak", note="Stale")
+    fresh_proposal = create_comparison(conn, fresh_run)
+    pub = publish_contract(conn, ident, business_contract(minimum=1))
+    with pytest.raises(IngestionError, match="latest published contract"):
+        approve(conn, fresh_proposal)
+    latest = validate_submission(conn, submission, UUID(pub["contract_id"]))
+    result = approve(conn, create_comparison(conn, latest))
+    assert result["snapshot_version"] == 1
+
+
+def test_blocked_combined_projection_cannot_promote(conn, tmp_path):
+    document = business_contract().model_dump(mode="json")
+    document["rules"].append({"id": "unique-stock", "kind": "unique", "fields": ["stock"]})
+    contract = Contract.model_validate(document)
+    ident, _, baseline_run = compared_feed(conn, tmp_path, BASE_ROWS, contract=contract)
+    original = approve(conn, create_comparison(conn, baseline_run))
+    _, _, delta_run = compared_feed(
+        conn, tmp_path, b"0004,40.00,2\n", mode="delta", dataset_id=ident, contract=contract
+    )
+    proposal = create_comparison(conn, delta_run)
+    assert comparison_report(conn, proposal)["projection"]["outcome"] == "block"
+    with pytest.raises(IngestionError, match="cannot be approved"):
+        approve(conn, proposal)
+    rejection = decide(
+        conn, decision="rejected", comparison_id=proposal, actor="Deepak", note="Duplicate stock"
+    )
+    assert rejection["projection_outcome"] == "block"
+    assert current_snapshot(conn, ident)["snapshot_id"] == original["snapshot_id"]
+
+
+@pytest.mark.parametrize("change", ["data", "run_digest", "engine", "comparison_extra", "details"])
+def test_corrupt_review_evidence_never_promotes(conn, tmp_path, change):
+    ident, submission, run_id = compared_feed(conn, tmp_path, BASE_ROWS)
+    proposal = create_comparison(conn, run_id)
+    if change == "data":
+        conn.execute(
+            update(NormalizedRecord)
+            .where(NormalizedRecord.submission_id == submission, NormalizedRecord.source_row == 2)
+            .values(data={"sku": "0001", "price": "11", "stock": 2})
+        )
+    elif change == "run_digest":
+        conn.execute(
+            update(ValidationSummary)
+            .where(ValidationSummary.validation_run_id == run_id)
+            .values(staging_sha256="a" * 64)
+        )
+    elif change == "engine":
+        conn.execute(
+            update(ValidationSummary)
+            .where(ValidationSummary.validation_run_id == run_id)
+            .values(engine_version="old")
+        )
+    elif change == "comparison_extra":
+        row = {"sku": "0009", "price": "1", "stock": 1}
+        conn.execute(
+            insert(ComparisonRecord).values(
+                comparison_id=proposal,
+                record_key=record_key(business_contract(), row),
+                source_row=2,
+                data=row,
+            )
+        )
+    else:
+        # Direct INSERT is intentionally not a trusted write path.
+        row = {"sku": "0009", "price": "1", "stock": 1}
+        conn.execute(
+            insert(ComparisonChange).values(
+                comparison_id=proposal,
+                ordinal=99,
+                record_key=record_key(business_contract(), row),
+                kind="added",
+                changed_fields=[],
+                after_source_row=2,
+                after_data=row,
+            )
+        )
+    with pytest.raises(IngestionError):
+        approve(conn, proposal)
+    assert current_snapshot(conn, ident)["snapshot_id"] is None
+    assert not conn.execute(select(Approval.id)).first()
+
+
+def test_atomic_rollback_of_decision_snapshot_head_and_audit(conn, tmp_path):
+    ident, submission, run_id = compared_feed(conn, tmp_path, BASE_ROWS)
+    proposal = create_comparison(conn, run_id)
+    with (
+        pytest.raises(RuntimeError),
+        conn.begin_nested(),
+        patch("dataguard.approval.service.audit", side_effect=RuntimeError("injected")),
+    ):
+        approve(conn, proposal)
+    assert conn.scalar(select(Submission.status).where(Submission.id == submission)) == "ready"
+    for model in (Approval, Snapshot, SnapshotRecord, DatasetHead):
+        assert conn.execute(select(model.__table__)).first() is None
+    assert approve(conn, proposal)["snapshot_version"] == 1
+    assert current_snapshot(conn, ident)["version"] == 1
+
+
+def test_database_guards_new_lineage_immutability_and_head_rewind(conn, tmp_path):
+    ident, _, _, _, first = accepted_inventory(conn, tmp_path)
+    _, _, run_id = compared_feed(conn, tmp_path, FULL_ROWS, dataset_id=ident)
+    second = UUID(approve(conn, create_comparison(conn, run_id))["snapshot_id"])
+    rejected(
+        conn, lambda: conn.execute(update(Snapshot).where(Snapshot.id == first).values(version=99))
+    )
+    rejected(
+        conn,
+        lambda: conn.execute(delete(SnapshotRecord).where(SnapshotRecord.snapshot_id == first)),
+    )
+    rejected(conn, lambda: conn.execute(update(Approval).values(note="Edited")))
+    rejected(
+        conn,
+        lambda: conn.execute(
+            update(DatasetHead).where(DatasetHead.dataset_id == ident).values(snapshot_id=first)
+        ),
+    )
+    rejected(conn, lambda: conn.execute(delete(DatasetHead).where(DatasetHead.dataset_id == ident)))
+    rejected(
+        conn,
+        lambda: conn.execute(
+            insert(SnapshotRecord).values(
+                snapshot_id=second, record_key="f" * 64, source_row=2, data={}
+            )
+        ),
+    )
+    assert current_snapshot(conn, ident)["snapshot_id"] == str(second)
+
+
+def test_legacy_head_and_report_are_not_silently_promoted(conn, tmp_path):
+    ident, _, base_run = compared_feed(conn, tmp_path, BASE_ROWS)
+    base = create_comparison(conn, base_run)
+    old = seed_accepted_snapshot(conn, ident, base_run, base)
+    conn.execute(insert(DatasetHead).values(dataset_id=ident, snapshot_id=old))
+    assert current_snapshot(conn, ident)["legacy"]
+    assert snapshot_history(conn, ident)["snapshots"][0]["version"] is None
+    with pytest.raises(IngestionError, match="no verified materialization"):
+        snapshot_report(conn, old, include_values=True)
+    _, _, candidate = compared_feed(conn, tmp_path, FULL_ROWS, dataset_id=ident)
+    with pytest.raises(IngestionError, match="Legacy head"):
+        approve(conn, create_comparison(conn, candidate))
+    assert current_snapshot(conn, ident)["snapshot_id"] == str(old)
+
+
+def test_history_queue_bounds_and_unknown_ids(conn, tmp_path):
+    ident, _, run_id = compared_feed(conn, tmp_path, BASE_ROWS)
+    _, _, another = compared_feed(conn, tmp_path, FULL_ROWS, dataset_id=ident)
+    for f in (review_queue, snapshot_history):
+        with pytest.raises(IngestionError, match="Limit"):
+            f(conn, ident, limit=101)
+        with pytest.raises(IngestionError, match="Dataset does not exist"):
+            f(conn, uuid4())
+    queue = review_queue(conn, ident, limit=1)
+    assert queue["next_offset"] == 1
+    assert len(review_queue(conn, ident, offset=1, limit=1)["pending"]) == 1
+    with pytest.raises(IngestionError, match="Snapshot does not exist"):
+        snapshot_report(conn, uuid4())
+    with pytest.raises(IngestionError, match="Approval decision does not exist"):
+        decision_report(conn, uuid4())
+    with pytest.raises(IngestionError, match="Dataset does not exist"):
+        current_snapshot(conn, uuid4())
+    for key in ("bad", "a" * 64):
+        with pytest.raises(IngestionError, match="Row cursor"):
+            snapshot_report(conn, uuid4(), after_key=key)
+    # Queue suggests no comparison until comparison evidence exists.
+    assert queue["pending"][0]["comparison_id"] is None
+    proposal = create_comparison(conn, another)
+    with pytest.raises(IngestionError, match="Comparison does not exist"):
+        approve(conn, uuid4())
+    with pytest.raises(IngestionError, match="Validation run does not exist"):
+        decide(conn, decision="rejected", actor="Deepak", note="Unknown", run_id=uuid4())
+    with pytest.raises(IngestionError, match="exactly one"):
+        decide(
+            conn,
+            decision="rejected",
+            actor="Deepak",
+            note="Ambiguous",
+            run_id=run_id,
+            comparison_id=proposal,
+        )
+    with pytest.raises(IngestionError, match="printable operator"):
+        decide(conn, decision="approved", actor="\x00", comparison_id=proposal)
+
+
+def test_phase5_upgrade_backfills_only_unambiguous_validation_and_preserves_comparisons(
+    pg, tmp_path
+):
+    engine, cfg, _ = pg
+    with engine.begin() as conn:
+        ident, submission, run_id = compared_feed(conn, tmp_path, BASE_ROWS)
+        proposal = create_comparison(conn, run_id)
+        original = comparison_report(conn, proposal)
+        _, ambiguous, other = compared_feed(conn, tmp_path, FULL_ROWS, dataset_id=ident)
+        validate_submission(conn, ambiguous, UUID(validation_report(conn, other)["contract_id"]))
+    try:
+        command.downgrade(cfg, "20261224_0004")
+        command.upgrade(cfg, "head")
+        command.check(cfg)
+        with engine.connect() as conn, conn.begin():
+            assert comparison_report(conn, proposal) == original
+            assert (
+                conn.scalar(
+                    select(Submission.latest_validation_run_id).where(Submission.id == submission)
+                )
+                == run_id
+            )
+            assert (
+                conn.scalar(
+                    select(Submission.latest_validation_run_id).where(Submission.id == ambiguous)
+                )
+                is None
+            )
+            with pytest.raises(IngestionError, match="latest validation"):
+                decide(conn, decision="rejected", actor="Deepak", note="Ambiguous", run_id=other)
+        # Approval in a disposable rolled-back transaction works on pre-Phase 5 proposal.
+        with engine.connect() as conn:
+            tx = conn.begin()
+            try:
+                assert approve(conn, proposal)["snapshot_version"] == 1
+            finally:
+                tx.rollback()
+    finally:
+        command.downgrade(cfg, "base")
+        command.upgrade(cfg, "head")
+
+
+@pytest.mark.parametrize("same_candidate", [True, False])
+def test_concurrent_approvals_are_serialized(pg, tmp_path, same_candidate):
+    engine, _, _ = pg
+    with engine.begin() as conn:
+        ident, _, base_run = compared_feed(conn, tmp_path, BASE_ROWS)
+        initial = create_comparison(conn, base_run)
+        other = initial
+        if not same_candidate:
+            _, _, second = compared_feed(conn, tmp_path, FULL_ROWS, dataset_id=ident)
+            other = create_comparison(conn, second)
+    try:
+        barrier = Barrier(2)
+
+        def worker(proposal):
+            barrier.wait(timeout=10)
+            try:
+                with engine.begin() as conn:
+                    return approve(conn, proposal)
+            except IngestionError as exc:
+                return exc.code
+
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            results = list(pool.map(worker, [initial, other]))
+        if same_candidate:
+            assert results[0] == results[1]
+        else:
+            assert sum(result == "stale_baseline" for result in results) == 1
+        with engine.connect() as conn:
+            assert current_snapshot(conn, ident)["version"] == 1
+            assert conn.scalar(select(func.count()).select_from(Approval)) == 1
+            assert conn.scalar(select(func.count()).select_from(Snapshot)) == 1
+    finally:
+        # Only the explicitly named disposable integration-test DB is truncated.
+        with engine.begin() as conn:
+            conn.execute(text("TRUNCATE workspaces CASCADE"))
+
+
+def test_allowed_empty_full_snapshot_and_batched_promotion(conn, tmp_path):
+    document = business_contract().model_dump(mode="json") | {"allow_empty": True}
+    contract = Contract.model_validate(document)
+    payload = b"".join(f"{i:06d},1.25,{i}\n".encode() for i in range(1, 502))
+    ident, _, initial = compared_feed(conn, tmp_path, payload, contract=contract)
+    first = UUID(approve(conn, create_comparison(conn, initial))["snapshot_id"])
+    assert snapshot_report(conn, first)["row_count"] == 501
+    _, _, empty = compared_feed(conn, tmp_path, b"", dataset_id=ident, contract=contract)
+    proposal = create_comparison(conn, empty)
+    assert comparison_report(conn, proposal)["counts"]["removed"] == 501
+    accepted = approve(conn, proposal)
+    assert accepted["snapshot_version"] == 2
+    assert (
+        snapshot_report(conn, UUID(accepted["snapshot_id"]), include_values=True)["records"] == []
+    )
+    assert snapshot_report(conn, first)["row_count"] == 501
+
+
+def test_projection_only_warning_requires_acknowledgement(conn, tmp_path):
+    base_doc = business_contract().model_dump(mode="json")
+    base_doc["rules"].append(
+        {"id": "unique-stock", "kind": "unique", "fields": ["stock"], "severity": "warning"}
+    )
+    contract = Contract.model_validate(base_doc)
+    ident, _, initial = compared_feed(conn, tmp_path, BASE_ROWS, contract=contract)
+    approve(conn, create_comparison(conn, initial))
+    _, _, run_id = compared_feed(
+        conn, tmp_path, b"0004,40.00,2\n", mode="delta", dataset_id=ident, contract=contract
+    )
+    proposal = create_comparison(conn, run_id)
+    assert validation_report(conn, run_id)["outcome"] == "pass"
+    assert comparison_report(conn, proposal)["projection"]["outcome"] == "review"
+    with pytest.raises(IngestionError, match="Acknowledge warnings"):
+        approve(conn, proposal)
+    accepted = approve(conn, proposal, acknowledge_warnings=True, note="Reviewed duplicate")
+    assert accepted["validation_outcome"] == "pass" and accepted["projection_outcome"] == "review"
+
+
+def test_competing_rejection_and_approval_one_terminal_decision(pg, tmp_path):
+    engine, _, _ = pg
+    with engine.begin() as conn:
+        ident, submission, run_id = compared_feed(conn, tmp_path, BASE_ROWS)
+        proposal = create_comparison(conn, run_id)
+    try:
+        barrier = Barrier(2)
+
+        def worker(decision):
+            barrier.wait(timeout=10)
+            try:
+                with engine.begin() as conn:
+                    return decide(
+                        conn,
+                        decision=decision,
+                        actor="Deepak",
+                        comparison_id=proposal,
+                        note="Reviewed",
+                    )
+            except IngestionError as exc:
+                return exc.code
+
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            results = list(pool.map(worker, ["approved", "rejected"]))
+        assert results.count("decision_exists") == 1
+        winner = next(item for item in results if isinstance(item, dict))
+        with engine.connect() as conn:
+            assert conn.scalar(select(func.count()).select_from(Approval)) == 1
+            state = conn.scalar(select(Submission.status).where(Submission.id == submission))
+            assert state == ("accepted" if winner["decision"] == "approved" else "rejected")
+            assert current_snapshot(conn, ident)["snapshot_id"] == winner["snapshot_id"]
+    finally:
+        with engine.begin() as conn:
+            conn.execute(text("TRUNCATE workspaces CASCADE"))
+
+
+def test_snapshot_digest_detects_corruption_after_administrator_override(conn, tmp_path):
+    ident, _, _, _, first = accepted_inventory(conn, tmp_path)
+    conn.execute(text("ALTER TABLE snapshot_records DISABLE TRIGGER workflow_immutable"))
+    # Simulate privileged destructive maintenance (not a supported application path).
+    key = conn.scalar(
+        select(SnapshotRecord.record_key).where(SnapshotRecord.snapshot_id == first).limit(1)
+    )
+    conn.execute(
+        delete(SnapshotRecord).where(
+            SnapshotRecord.snapshot_id == first, SnapshotRecord.record_key == key
+        )
+    )
+    conn.execute(text("ALTER TABLE snapshot_records ENABLE TRIGGER workflow_immutable"))
+    with pytest.raises(IngestionError, match="differs from its approved"):
+        snapshot_report(conn, first)
+    _, _, candidate = compared_feed(conn, tmp_path, FULL_ROWS, dataset_id=ident)
+    with pytest.raises(IngestionError, match="recorded state"):
+        create_comparison(conn, candidate)
+
+
+def test_database_rejects_cross_submission_comparison_and_blocked_projection(conn, tmp_path):
+    ident, submission, run_id = compared_feed(conn, tmp_path, BASE_ROWS)
+    proposal = create_comparison(conn, run_id)
+    _, other, newer = compared_feed(conn, tmp_path, FULL_ROWS, dataset_id=ident)
+    rejected(
+        conn,
+        lambda: add(
+            conn,
+            Approval,
+            submission_id=other,
+            validation_run_id=run_id,
+            comparison_id=proposal,
+            projection_outcome="pass",
+            run_outcome="pass",
+            decision="approved",
+            actor="tester",
+            warnings_acknowledged=False,
+        ),
+    )
+    rejected(
+        conn,
+        lambda: add(
+            conn,
+            Approval,
+            submission_id=other,
+            validation_run_id=newer,
+            comparison_id=proposal,
+            projection_outcome="pass",
+            run_outcome="pass",
+            decision="approved",
+            actor="tester",
+            warnings_acknowledged=False,
+        ),
+    )
+    rejected(
+        conn,
+        lambda: add(
+            conn,
+            Approval,
+            submission_id=submission,
+            validation_run_id=run_id,
+            comparison_id=proposal,
+            projection_outcome="block",
+            run_outcome="pass",
+            decision="approved",
+            actor="tester",
+            warnings_acknowledged=False,
+        ),
+    )
+    assert approve(conn, proposal)["snapshot_version"] == 1

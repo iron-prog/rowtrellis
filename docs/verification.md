@@ -118,3 +118,49 @@ retrieval matched the persisted default report, and explicit value disclosure
 returned the expected detailed evidence. An existing Phase 3 report was
 preserved byte for byte on upgrade, and a legacy passing run was rejected
 until revalidation. Compose configuration, actionlint and shell syntax passed.
+
+# Phase 5 verification record — 2026-12-24
+
+The full verification script used the locked Python and frontend dependencies and
+a dedicated native PostgreSQL 16.2 test DB with synthetic records. The Phase 4
+application data used for migration and smoke testing was also synthetic.
+
+| Check | Result |
+|---|---|
+| Locked dependencies, Ruff lint/format, strict mypy | Pass; 23 source files type checked |
+| Full backend suite | 320 tests passed, 0 skipped (230 non-PostgreSQL, 90 real PostgreSQL) |
+| Branch-aware coverage | 98.52% over 1,702 statements and 592 branches; required 90% passed |
+| New approval modules | 95% service, 100% snapshot history/queue (branch-aware rounded reports) |
+| Existing Phase 4 comparison and validation | Regression suite passed |
+| Decision workflow | Initial approval, terminal rejection, blocked validation/projection, warning and note acknowledgement, stale head/contract/latest validation, preview denial, exact retry: passed |
+| Persistence | Full/delta versions, carried row origins, allowed empty replacement, 501-row batches, audit actor, pagination, digest integrity, DB lineage constraints: passed |
+| Atomicity | Injected audit failure rolled back approval, all snapshot records, head and submission state; successful retry: passed |
+| Concurrency | Identical approvals share one decision; different candidates only one accepted; rejection racing approval results in one terminal decision: passed |
+| Migration | Unambiguous latest-validation backfill; ambiguous pre-upgrade runs require revalidation; schema/ORM check, migration round trip, offline upgrade SQL, old Phase 4 comparison preserved byte for byte: passed |
+| Frontend | TypeScript, 6 Vitest tests and production build passed |
+| Compose/CI | Compose config, actionlint and shell syntax passed |
+
+No new third-party dependency was introduced. The Docker daemon is unavailable
+in this workspace, so the hosted GitHub workflow and Docker image runtime must
+still be verified on the user's machine or CI. No production authentication,
+authorization, security audit, operational retention or disaster-recovery
+guarantee is claimed.
+
+Final native CLI smoke ran the exact `scripts/demo-approval.sh` workflow against
+the upgraded Phase 4 database. It verified three accepted versions (3, 4 and 3
+records), denied the preview and stale approvals, rejected the stale candidate
+without moving the head, preserved original row provenance, matched the
+idempotent decision report and retrieved the same head and decision byte for byte
+after a native PostgreSQL restart.
+
+A separate fresh native PostgreSQL stress database used 25,000 source records
+and four contract fields. Initial comparison retained 10,000 of 25,000 exact
+change details. Initial approval materialized all 25,000 rows in 11.09s including
+recomputation, database insertion and transaction commit. A one-record delta
+then promoted a second full 25,000-row snapshot in 15.34s, with 24,999 original
+source-submission links and one new origin. Both snapshots passed digest/count
+verification; peak Python-process RSS was 140.6 MiB (not database memory).
+These are observations from one synthetic Linux run, not throughput or latency
+guarantees; ingestion and original comparison creation are outside the reported
+approval times. Attempting to downgrade the stress database to Phase 4 failed
+as intended; its schema revision stayed at 0005, preserving decision history.

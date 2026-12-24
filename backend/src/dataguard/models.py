@@ -93,13 +93,21 @@ class Submission(Identity, Created, Base):
     byte_size: Mapped[int] = mapped_column(BigInteger, nullable=False)
     feed_mode: Mapped[str] = mapped_column(String(16), nullable=False)
     status: Mapped[str] = mapped_column(String(24), nullable=False, server_default="received")
+    latest_validation_run_id: Mapped[UUID | None] = mapped_column(Uuid)
     __table_args__ = (
         UniqueConstraint("dataset_id", "id", name="uq_submissions_dataset_id_id"),
+        ForeignKeyConstraint(
+            ["id", "latest_validation_run_id"],
+            ["validation_runs.submission_id", "validation_runs.id"],
+            name="fk_submissions_latest_validation",
+            use_alter=True,
+        ),
         CheckConstraint("sha256 ~ '^[0-9a-f]{64}$'", name="sha256_hex"),
         CheckConstraint("byte_size > 0", name="positive_bytes"),
         CheckConstraint("feed_mode IN ('full', 'delta')", name="feed_mode"),
         CheckConstraint(
-            "status IN ('received','validating','blocked','review','ready','accepted','failed')",
+            "status IN ('received','validating','blocked','review','ready',"
+            "'accepted','rejected','failed')",
             name="status",
         ),
         Index("ix_submissions_dataset_created", "dataset_id", "created_at"),
@@ -119,6 +127,7 @@ class ValidationRun(Identity, Created, Base):
     __table_args__ = (
         UniqueConstraint("dataset_id", "id", name="uq_validation_runs_dataset_id_id"),
         UniqueConstraint("id", "status", "outcome", name="uq_validation_runs_result"),
+        UniqueConstraint("submission_id", "id", name="uq_validation_runs_submission_id_id"),
         ForeignKeyConstraint(
             ["dataset_id", "submission_id"], ["submissions.dataset_id", "submissions.id"]
         ),
@@ -175,7 +184,47 @@ class Approval(Identity, Created, Base):
     decision: Mapped[str] = mapped_column(String(16), nullable=False)
     actor: Mapped[str] = mapped_column(String(160), nullable=False)
     note: Mapped[str | None] = mapped_column(Text)
+    # Nullable for existing pre-Phase 5 rows; all new service decisions identify the submission.
+    submission_id: Mapped[UUID | None] = mapped_column(Uuid, unique=True)
+    comparison_id: Mapped[UUID | None] = mapped_column(Uuid, unique=True)
+    projection_outcome: Mapped[str | None] = mapped_column(String(16))
+    warnings_acknowledged: Mapped[bool | None] = mapped_column()
     __table_args__ = (
+        ForeignKeyConstraint(
+            ["submission_id", "validation_run_id"],
+            ["validation_runs.submission_id", "validation_runs.id"],
+            name="fk_approvals_submission_run",
+        ),
+        ForeignKeyConstraint(
+            ["comparison_id", "validation_run_id", "projection_outcome"],
+            [
+                "comparison_runs.id",
+                "comparison_runs.validation_run_id",
+                "comparison_runs.projection_outcome",
+            ],
+            name="fk_approvals_comparison_result",
+            use_alter=True,
+        ),
+        UniqueConstraint(
+            "validation_run_id",
+            "comparison_id",
+            "decision",
+            name="uq_approvals_comparison_decision",
+        ),
+        CheckConstraint(
+            "(submission_id IS NULL AND comparison_id IS NULL AND projection_outcome IS NULL "
+            "AND warnings_acknowledged IS NULL) OR (submission_id IS NOT NULL "
+            "AND warnings_acknowledged IS NOT NULL AND length(btrim(actor)) > 0 "
+            "AND (note IS NULL OR length(note) BETWEEN 1 AND 2000) "
+            "AND ((comparison_id IS NULL AND projection_outcome IS NULL) OR "
+            "(comparison_id IS NOT NULL AND projection_outcome IS NOT NULL)) "
+            "AND ((decision = 'rejected' AND note IS NOT NULL AND NOT warnings_acknowledged) OR "
+            "(decision = 'approved' AND comparison_id IS NOT NULL "
+            "AND projection_outcome IN ('pass','review') AND "
+            "((run_outcome = 'review' OR projection_outcome = 'review') "
+            "= warnings_acknowledged) AND (NOT warnings_acknowledged OR note IS NOT NULL))))",
+            name="workflow_decision",
+        ),
         CheckConstraint("decision IN ('approved','rejected')", name="decision"),
         ForeignKeyConstraint(
             ["validation_run_id", "run_status", "run_outcome"],
@@ -197,8 +246,30 @@ class Snapshot(Identity, Created, Base):
     approval_decision: Mapped[str] = mapped_column(
         String(16), nullable=False, server_default="approved"
     )
+    comparison_id: Mapped[UUID | None] = mapped_column(Uuid, unique=True)
+    parent_snapshot_id: Mapped[UUID | None] = mapped_column(Uuid)
+    version: Mapped[int | None] = mapped_column(Integer)
     __table_args__ = (
         UniqueConstraint("dataset_id", "id", name="uq_snapshots_dataset_id_id"),
+        UniqueConstraint("dataset_id", "version", name="uq_snapshots_dataset_version"),
+        ForeignKeyConstraint(
+            ["validation_run_id", "comparison_id", "approval_decision"],
+            ["approvals.validation_run_id", "approvals.comparison_id", "approvals.decision"],
+            name="fk_snapshots_comparison_approval",
+            use_alter=True,
+        ),
+        ForeignKeyConstraint(
+            ["dataset_id", "parent_snapshot_id"],
+            ["snapshots.dataset_id", "snapshots.id"],
+            name="fk_snapshots_parent",
+        ),
+        CheckConstraint(
+            "(comparison_id IS NULL AND parent_snapshot_id IS NULL AND version IS NULL) OR "
+            "(comparison_id IS NOT NULL AND version IS NOT NULL AND "
+            "((version = 1 AND parent_snapshot_id IS NULL) OR "
+            "(version > 1 AND parent_snapshot_id IS NOT NULL AND parent_snapshot_id <> id)))",
+            name="version_lineage",
+        ),
         ForeignKeyConstraint(
             ["dataset_id", "validation_run_id"],
             ["validation_runs.dataset_id", "validation_runs.id"],
@@ -217,7 +288,30 @@ class SnapshotRecord(Base):
     record_key: Mapped[str] = mapped_column(String(512), primary_key=True)
     source_row: Mapped[int] = mapped_column(BigInteger, nullable=False)
     data: Mapped[dict[str, Any]] = mapped_column(JSONB, nullable=False)
+    dataset_id: Mapped[UUID | None] = mapped_column(Uuid)
+    source_submission_id: Mapped[UUID | None] = mapped_column(Uuid)
     __table_args__ = (
+        ForeignKeyConstraint(
+            ["dataset_id", "snapshot_id"],
+            ["snapshots.dataset_id", "snapshots.id"],
+            name="fk_snapshot_records_dataset_snapshot",
+        ),
+        ForeignKeyConstraint(
+            ["dataset_id", "source_submission_id"],
+            ["submissions.dataset_id", "submissions.id"],
+            name="fk_snapshot_records_dataset_submission",
+        ),
+        ForeignKeyConstraint(
+            ["source_submission_id", "source_row"],
+            ["normalized_records.submission_id", "normalized_records.source_row"],
+            name="fk_snapshot_records_source",
+        ),
+        CheckConstraint(
+            "(dataset_id IS NULL AND source_submission_id IS NULL) OR "
+            "(dataset_id IS NOT NULL AND source_submission_id IS NOT NULL AND source_row > 1 "
+            "AND record_key ~ '^[0-9a-f]{64}$')",
+            name="source_lineage",
+        ),
         CheckConstraint("source_row > 0", name="source_row"),
         CheckConstraint("jsonb_typeof(data) = 'object'", name="data_object"),
         CheckConstraint("length(record_key) > 0", name="nonempty_key"),
@@ -364,6 +458,9 @@ class ComparisonRun(Identity, Created, Base):
     projection_findings: Mapped[list[dict[str, Any]]] = mapped_column(JSONB, nullable=False)
     __table_args__ = (
         UniqueConstraint("dataset_id", "id", name="uq_comparison_runs_dataset_id_id"),
+        UniqueConstraint(
+            "id", "validation_run_id", "projection_outcome", name="uq_comparison_runs_result"
+        ),
         ForeignKeyConstraint(
             ["dataset_id", "validation_run_id"],
             ["validation_runs.dataset_id", "validation_runs.id"],

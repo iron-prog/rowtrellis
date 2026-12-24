@@ -93,8 +93,9 @@ example. Additional examples:
   A submission row lock serializes concurrent runs. New runs append historical
   evidence and change the submission's current status; each completed report
   remains associated with its own contract, engine version and contract SHA-256.
-  Submissions with an existing approval decision or accepted/validating state are
-  rejected. No approval is created. Validation failures roll back the transaction
+  Submissions with a final decision or an accepted, rejected or validating state
+  cannot be revalidated. The latest-validation pointer is updated atomically with
+  the validation report and status. No approval is created. Validation failures roll back the transaction
   rather than persisting a partial run; no background job executor is introduced.
 - Stored mapping/row/finding shape and counts are checked before validation;
   malformed staging fails closed. The original checksum is already recorded by
