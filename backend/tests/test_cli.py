@@ -144,3 +144,21 @@ def test_contract_validation_commands(tmp_path, capsys):
         error = capsys.readouterr().err
         assert json.loads(error)["error"] == "invalid_contract"
         assert "DO_NOT_PRINT" not in error
+
+
+def test_comparison_commands(capsys):
+    engine, run, ident, reference = MagicMock(), uuid4(), uuid4(), uuid4()
+    with (
+        patch("dataguard.cli.build_engine", return_value=engine),
+        patch("dataguard.cli.database_ready", return_value=True),
+        patch("dataguard.cli.create_comparison", return_value=ident) as create,
+        patch(
+            "dataguard.cli.comparison_report", return_value={"comparison_id": str(ident)}
+        ) as report,
+    ):
+        assert main(["compare", "--run-id", str(run), "--reference-id", str(reference)]) == 0
+        assert create.call_args.args[1] == run
+        assert create.call_args.kwargs["reference_id"] == reference
+        assert json.loads(capsys.readouterr().out)["comparison_id"] == str(ident)
+        assert main(["comparison-report", "--comparison-id", str(ident), "--include-values"]) == 0
+        assert report.call_args.kwargs["include_values"] is True

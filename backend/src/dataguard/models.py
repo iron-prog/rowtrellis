@@ -311,6 +311,7 @@ class ValidationSummary(Base):
     )
     engine_version: Mapped[str] = mapped_column(String(32), nullable=False)
     contract_sha256: Mapped[str] = mapped_column(String(64), nullable=False)
+    staging_sha256: Mapped[str | None] = mapped_column(String(64))
     error_count: Mapped[int] = mapped_column(BigInteger, nullable=False)
     warning_count: Mapped[int] = mapped_column(BigInteger, nullable=False)
     info_count: Mapped[int] = mapped_column(BigInteger, nullable=False)
@@ -319,9 +320,161 @@ class ValidationSummary(Base):
         CheckConstraint("length(engine_version) > 0", name="engine_version"),
         CheckConstraint("contract_sha256 ~ '^[0-9a-f]{64}$'", name="contract_sha256"),
         CheckConstraint(
+            "staging_sha256 IS NULL OR staging_sha256 ~ '^[0-9a-f]{64}$'", name="staging_sha256"
+        ),
+        CheckConstraint(
             "error_count >= 0 AND warning_count >= 0 AND info_count >= 0 "
             "AND stored_issue_count >= 0 "
             "AND stored_issue_count <= error_count + warning_count + info_count",
             name="counts",
+        ),
+    )
+
+
+class ComparisonRun(Identity, Created, Base):
+    """Immutable proposal, not an approval or accepted dataset head."""
+
+    __tablename__ = "comparison_runs"
+    dataset_id: Mapped[UUID] = mapped_column(ForeignKey("datasets.id"), nullable=False)
+    validation_run_id: Mapped[UUID] = mapped_column(Uuid, nullable=False)
+    baseline_kind: Mapped[str] = mapped_column(String(16), nullable=False)
+    baseline_snapshot_id: Mapped[UUID | None] = mapped_column(Uuid)
+    reference_comparison_id: Mapped[UUID | None] = mapped_column(Uuid)
+    head_snapshot_id: Mapped[UUID | None] = mapped_column(Uuid)
+    feed_mode: Mapped[str] = mapped_column(String(16), nullable=False)
+    engine_version: Mapped[str] = mapped_column(String(32), nullable=False)
+    staging_sha256: Mapped[str] = mapped_column(String(64), nullable=False)
+    contract_sha256: Mapped[str] = mapped_column(String(64), nullable=False)
+    baseline_sha256: Mapped[str] = mapped_column(String(64), nullable=False)
+    projected_sha256: Mapped[str] = mapped_column(String(64), nullable=False)
+    baseline_count: Mapped[int] = mapped_column(BigInteger, nullable=False)
+    incoming_count: Mapped[int] = mapped_column(BigInteger, nullable=False)
+    projected_count: Mapped[int] = mapped_column(BigInteger, nullable=False)
+    added: Mapped[int] = mapped_column(BigInteger, nullable=False)
+    modified: Mapped[int] = mapped_column(BigInteger, nullable=False)
+    removed: Mapped[int] = mapped_column(BigInteger, nullable=False)
+    unchanged: Mapped[int] = mapped_column(BigInteger, nullable=False)
+    carried: Mapped[int] = mapped_column(BigInteger, nullable=False)
+    stored_change_count: Mapped[int] = mapped_column(BigInteger, nullable=False)
+    field_counts: Mapped[dict[str, int]] = mapped_column(JSONB, nullable=False)
+    projection_outcome: Mapped[str] = mapped_column(String(16), nullable=False)
+    projection_error_count: Mapped[int] = mapped_column(BigInteger, nullable=False)
+    projection_warning_count: Mapped[int] = mapped_column(BigInteger, nullable=False)
+    projection_info_count: Mapped[int] = mapped_column(BigInteger, nullable=False)
+    projection_findings: Mapped[list[dict[str, Any]]] = mapped_column(JSONB, nullable=False)
+    __table_args__ = (
+        UniqueConstraint("dataset_id", "id", name="uq_comparison_runs_dataset_id_id"),
+        ForeignKeyConstraint(
+            ["dataset_id", "validation_run_id"],
+            ["validation_runs.dataset_id", "validation_runs.id"],
+        ),
+        ForeignKeyConstraint(
+            ["dataset_id", "baseline_snapshot_id"],
+            ["snapshots.dataset_id", "snapshots.id"],
+            name="fk_comparison_runs_baseline_snapshot",
+        ),
+        ForeignKeyConstraint(
+            ["dataset_id", "head_snapshot_id"],
+            ["snapshots.dataset_id", "snapshots.id"],
+            name="fk_comparison_runs_head_snapshot",
+        ),
+        ForeignKeyConstraint(
+            ["dataset_id", "reference_comparison_id"],
+            ["comparison_runs.dataset_id", "comparison_runs.id"],
+            name="fk_comparison_runs_reference",
+        ),
+        CheckConstraint(
+            "(baseline_kind = 'initial' AND baseline_snapshot_id IS NULL "
+            "AND reference_comparison_id IS NULL AND head_snapshot_id IS NULL AND "
+            "feed_mode = 'full' AND baseline_count = 0) OR "
+            "(baseline_kind = 'accepted' AND baseline_snapshot_id IS NOT NULL AND "
+            "reference_comparison_id IS NULL) OR "
+            "(baseline_kind = 'preview' AND baseline_snapshot_id IS NULL AND "
+            "reference_comparison_id IS NOT NULL)",
+            name="baseline_kind",
+        ),
+        CheckConstraint(
+            "reference_comparison_id IS NULL OR reference_comparison_id <> id", name="not_self"
+        ),
+        CheckConstraint(
+            "(feed_mode = 'full' AND carried = 0) OR (feed_mode = 'delta' AND removed = 0)",
+            name="feed_mode",
+        ),
+        CheckConstraint(
+            "added >= 0 AND modified >= 0 AND removed >= 0 AND unchanged >= 0 AND carried >= 0 "
+            "AND stored_change_count >= 0 AND stored_change_count <= added + modified + removed "
+            "AND incoming_count = added + modified + unchanged "
+            "AND baseline_count = removed + modified + unchanged + carried "
+            "AND projected_count = added + modified + unchanged + carried",
+            name="counts",
+        ),
+        CheckConstraint("jsonb_typeof(field_counts) = 'object'", name="field_counts_object"),
+        CheckConstraint(
+            "projection_error_count >= 0 AND projection_warning_count >= 0 AND "
+            "projection_info_count >= 0 "
+            "AND jsonb_typeof(projection_findings) = 'array' "
+            "AND jsonb_array_length(projection_findings) <= projection_error_count + "
+            "projection_warning_count + projection_info_count "
+            "AND ((projection_outcome = 'block' AND projection_error_count > 0) OR "
+            "(projection_outcome = 'review' AND projection_error_count = 0 AND "
+            "projection_warning_count > 0) OR "
+            "(projection_outcome = 'pass' AND projection_error_count = 0 AND "
+            "projection_warning_count = 0))",
+            name="projection_outcome",
+        ),
+        CheckConstraint(
+            "staging_sha256 ~ '^[0-9a-f]{64}$' AND contract_sha256 ~ '^[0-9a-f]{64}$' "
+            "AND baseline_sha256 ~ '^[0-9a-f]{64}$' AND projected_sha256 ~ '^[0-9a-f]{64}$'",
+            name="digests",
+        ),
+        Index("ix_comparison_runs_dataset_created", "dataset_id", "created_at"),
+    )
+
+
+class ComparisonRecord(Base):
+    __tablename__ = "comparison_records"
+    comparison_id: Mapped[UUID] = mapped_column(ForeignKey("comparison_runs.id"), primary_key=True)
+    record_key: Mapped[str] = mapped_column(String(64), primary_key=True)
+    source_row: Mapped[int] = mapped_column(BigInteger, nullable=False)
+    data: Mapped[dict[str, Any]] = mapped_column(JSONB, nullable=False)
+    __table_args__ = (
+        CheckConstraint("record_key ~ '^[0-9a-f]{64}$'", name="key_digest"),
+        CheckConstraint("source_row > 0", name="source_row"),
+        CheckConstraint("jsonb_typeof(data) = 'object'", name="data_object"),
+    )
+
+
+class ComparisonChange(Base):
+    __tablename__ = "comparison_changes"
+    comparison_id: Mapped[UUID] = mapped_column(ForeignKey("comparison_runs.id"), primary_key=True)
+    ordinal: Mapped[int] = mapped_column(BigInteger, primary_key=True)
+    record_key: Mapped[str] = mapped_column(String(64), nullable=False)
+    kind: Mapped[str] = mapped_column(String(16), nullable=False)
+    changed_fields: Mapped[list[str]] = mapped_column(JSONB, nullable=False)
+    before_data: Mapped[dict[str, Any] | None] = mapped_column(JSONB(none_as_null=True))
+    after_data: Mapped[dict[str, Any] | None] = mapped_column(JSONB(none_as_null=True))
+    before_source_row: Mapped[int | None] = mapped_column(BigInteger)
+    after_source_row: Mapped[int | None] = mapped_column(BigInteger)
+    __table_args__ = (
+        UniqueConstraint("comparison_id", "record_key"),
+        CheckConstraint("record_key ~ '^[0-9a-f]{64}$' AND ordinal >= 0", name="key_ordinal"),
+        CheckConstraint("jsonb_typeof(changed_fields) = 'array'", name="fields_array"),
+        CheckConstraint(
+            "(before_data IS NULL AND before_source_row IS NULL OR before_data IS NOT "
+            "NULL AND jsonb_typeof(before_data) = 'object' AND before_source_row IS NOT "
+            "NULL AND before_source_row > 0) "
+            "AND (after_data IS NULL AND after_source_row IS NULL OR after_data IS NOT "
+            "NULL AND jsonb_typeof(after_data) = 'object' AND after_source_row IS NOT "
+            "NULL AND after_source_row > 0)",
+            name="row_shape",
+        ),
+        CheckConstraint(
+            "(kind = 'added' AND before_data IS NULL AND after_data IS NOT NULL AND "
+            "jsonb_array_length(changed_fields) = 0) OR "
+            "(kind = 'removed' AND before_data IS NOT NULL AND after_data IS NULL AND "
+            "jsonb_array_length(changed_fields) = 0) OR "
+            "(kind = 'modified' AND before_data IS NOT NULL AND after_data IS NOT NULL "
+            "AND jsonb_array_length(changed_fields) > 0)",
+            name="change_kind",
         ),
     )

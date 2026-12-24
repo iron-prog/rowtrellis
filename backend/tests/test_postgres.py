@@ -20,6 +20,8 @@ from sqlalchemy.exc import IntegrityError
 
 from dataguard import SCHEMA_REVISION
 from dataguard.api import create_app
+from dataguard.comparison.engine import record_key
+from dataguard.comparison.service import comparison_report, create_comparison
 from dataguard.config import Settings
 from dataguard.db import build_engine
 from dataguard.ingestion.service import ingest, init_dataset, report
@@ -28,6 +30,9 @@ from dataguard.models import (
     Approval,
     AuditEvent,
     Base,
+    ComparisonChange,
+    ComparisonRecord,
+    ComparisonRun,
     ContractVersion,
     Dataset,
     DatasetHead,
@@ -42,7 +47,7 @@ from dataguard.models import (
     ValidationSummary,
     Workspace,
 )
-from dataguard.validation.contract import Contract
+from dataguard.validation.contract import Contract, contract_digest
 from dataguard.validation.service import publish_contract, validate_submission, validation_report
 
 pytestmark = pytest.mark.postgres
@@ -912,6 +917,402 @@ def test_concurrent_validation_appends_independent_runs(pg, tmp_path):
                 conn.scalar(select(Submission.status).where(Submission.id == submission))
                 == "blocked"
             )
+    finally:
+        command.downgrade(cfg, "base")
+        command.upgrade(cfg, "head")
+
+
+def compared_feed(conn, tmp_path, rows, *, mode="full", dataset_id=None, contract=None):
+    ident = dataset_id or init_dataset(conn, **supplier_args())
+    path = tmp_path / "comparison.csv"
+    path.write_bytes(b"SKU,Price,Stock\n" + rows)
+    submission = ingest(
+        conn,
+        dataset_id=ident,
+        path=path,
+        mapping=mapping(),
+        feed_mode=mode,
+        storage_root=tmp_path / "storage",
+    )
+    published = publish_contract(conn, ident, contract or business_contract())
+    run_id = validate_submission(conn, submission, UUID(published["contract_id"]))
+    return ident, submission, run_id
+
+
+BASE_ROWS = b"0001,10.00,2\n0002,20.00,3\n0003,30.00,4\n"
+FULL_ROWS = b"0001,11.00,5\n0003,30.000,4\n0004,40.00,6\n"
+DELTA_ROWS = b"0001,11.00,5\n0004,40.00,6\n"
+
+
+def test_initial_full_delta_previews_and_private_report(conn, tmp_path):
+    ident, _, baseline_run = compared_feed(conn, tmp_path, BASE_ROWS)
+    initial = create_comparison(conn, baseline_run)
+    original = comparison_report(conn, initial)
+    assert original["baseline_kind"] == "initial"
+    assert original["counts"] == {
+        "added": 3,
+        "modified": 0,
+        "removed": 0,
+        "unchanged": 0,
+        "carried": 0,
+    }
+    assert original["projected_rows"] == 3
+    _, submission, full_run = compared_feed(conn, tmp_path, FULL_ROWS, dataset_id=ident)
+    full_id = create_comparison(conn, full_run, reference_id=initial)
+    full = comparison_report(conn, full_id)
+    assert full["baseline_kind"] == "preview" and full["reference_comparison_id"] == str(initial)
+    assert full["counts"] == {"added": 1, "modified": 1, "removed": 1, "unchanged": 1, "carried": 0}
+    assert full["field_change_counts"] == {"price": 1, "stock": 1}
+    assert full["projection"]["outcome"] == "pass"
+    assert all(
+        "before_data" not in change and "after_data" not in change for change in full["changes"]
+    )
+    private = comparison_report(conn, full_id, include_values=True)
+    assert private["changes"][0]["kind"] == "removed"
+    assert private["changes"][0]["before_data"]["sku"] == "0002"
+    assert private["changes"][0]["after_data"] is None
+    modified = private["changes"][1]
+    assert modified["changed_fields"] == ["price", "stock"]
+    assert modified["before_data"]["price"] == "10" and modified["after_data"]["price"] == "11"
+    _, _, delta_run = compared_feed(conn, tmp_path, DELTA_ROWS, mode="delta", dataset_id=ident)
+    delta_id = create_comparison(conn, delta_run, reference_id=initial)
+    delta = comparison_report(conn, delta_id)
+    assert delta["counts"] == {
+        "added": 1,
+        "modified": 1,
+        "removed": 0,
+        "unchanged": 0,
+        "carried": 2,
+    }
+    assert delta["projected_rows"] == 4
+    assert delta["baseline_sha256"] == original["projected_sha256"]
+    assert delta["projected_sha256"] != full["projected_sha256"]
+    assert comparison_report(conn, initial) == original
+    assert comparison_report(conn, full_id) == full
+    assert conn.scalar(select(Submission.status).where(Submission.id == submission)) == "ready"
+    for model in (Approval, Snapshot, DatasetHead):
+        assert conn.execute(select(model.__table__)).first() is None
+    assert (
+        len(conn.execute(select(AuditEvent.id).where(AuditEvent.action == "compared")).all()) == 3
+    )
+
+
+def seed_accepted_snapshot(conn, dataset_id, run_id, comparison_id):
+    # Fixture ONLY: Phase 5 will implement real approval. Use existing DB constraints.
+    add(
+        conn,
+        Approval,
+        validation_run_id=run_id,
+        run_outcome="pass",
+        decision="approved",
+        actor="test",
+    )
+    snapshot = add(conn, Snapshot, dataset_id=dataset_id, validation_run_id=run_id)
+    records = (
+        conn.execute(
+            select(
+                ComparisonRecord.record_key, ComparisonRecord.source_row, ComparisonRecord.data
+            ).where(ComparisonRecord.comparison_id == comparison_id)
+        )
+        .mappings()
+        .all()
+    )
+    conn.execute(
+        insert(SnapshotRecord), [dict(record) | {"snapshot_id": snapshot} for record in records]
+    )
+    return snapshot
+
+
+def test_accepted_head_and_explicit_older_snapshot(conn, tmp_path):
+    ident, _, first_run = compared_feed(conn, tmp_path, BASE_ROWS)
+    first_id = create_comparison(conn, first_run)
+    first = seed_accepted_snapshot(conn, ident, first_run, first_id)
+    conn.execute(insert(DatasetHead).values(dataset_id=ident, snapshot_id=first))
+    _, _, second_run = compared_feed(conn, tmp_path, FULL_ROWS, dataset_id=ident)
+    second_id = create_comparison(conn, second_run)
+    second_report = comparison_report(conn, second_id)
+    assert second_report["baseline_kind"] == "accepted"
+    assert second_report["baseline_snapshot_id"] == str(first)
+    second = seed_accepted_snapshot(conn, ident, second_run, second_id)
+    conn.execute(
+        update(DatasetHead).where(DatasetHead.dataset_id == ident).values(snapshot_id=second)
+    )
+    _, _, delta_run = compared_feed(conn, tmp_path, DELTA_ROWS, mode="delta", dataset_id=ident)
+    current = comparison_report(conn, create_comparison(conn, delta_run))
+    older = comparison_report(conn, create_comparison(conn, delta_run, snapshot_id=first))
+    assert current["baseline_snapshot_id"] == str(second)
+    assert current["counts"] == {
+        "added": 0,
+        "modified": 0,
+        "removed": 0,
+        "unchanged": 2,
+        "carried": 1,
+    }
+    assert older["baseline_snapshot_id"] == str(first) and older["head_snapshot_id"] == str(second)
+    assert older["counts"]["added"] == 1 and older["counts"]["modified"] == 1
+    assert (
+        conn.scalar(select(DatasetHead.snapshot_id).where(DatasetHead.dataset_id == ident))
+        == second
+    )
+    assert len(conn.execute(select(Approval.id)).all()) == 2
+
+
+@pytest.mark.parametrize(
+    "change", ["data", "mode", "source_digest", "legacy", "engine", "contract_digest"]
+)
+def test_validation_fingerprint_required_and_altered_inputs_fail_closed(conn, tmp_path, change):
+    _, submission, run_id = compared_feed(conn, tmp_path, BASE_ROWS)
+    if change == "data":
+        conn.execute(
+            update(NormalizedRecord)
+            .where(NormalizedRecord.submission_id == submission, NormalizedRecord.source_row == 2)
+            .values(data={"sku": "0001", "price": "11.0", "stock": 2})
+        )
+    elif change == "mode":
+        conn.execute(
+            update(Submission).where(Submission.id == submission).values(feed_mode="delta")
+        )
+    elif change == "source_digest":
+        conn.execute(update(Submission).where(Submission.id == submission).values(sha256="b" * 64))
+    else:
+        values = {
+            "legacy": {"staging_sha256": None},
+            "engine": {"engine_version": "old"},
+            "contract_digest": {"contract_sha256": "b" * 64},
+        }[change]
+        conn.execute(
+            update(ValidationSummary)
+            .where(ValidationSummary.validation_run_id == run_id)
+            .values(**values)
+        )
+    with pytest.raises(IngestionError) as exc:
+        create_comparison(conn, run_id)
+    assert exc.value.code == "revalidation_required"
+    assert conn.execute(select(ComparisonRun.id)).first() is None
+
+
+def test_comparison_guards_unknown_blocked_and_no_baseline(conn, tmp_path):
+    with pytest.raises(IngestionError, match="Validation run"):
+        create_comparison(conn, uuid4())
+    with pytest.raises(IngestionError, match="either"):
+        create_comparison(conn, uuid4(), snapshot_id=uuid4(), reference_id=uuid4())
+    ident, _, delta_run = compared_feed(conn, tmp_path, DELTA_ROWS, mode="delta")
+    with pytest.raises(IngestionError, match="Delta feed"):
+        create_comparison(conn, delta_run)
+    with pytest.raises(IngestionError, match="Preview reference"):
+        create_comparison(conn, delta_run, reference_id=uuid4())
+    with pytest.raises(IngestionError, match="Accepted snapshot"):
+        create_comparison(conn, delta_run, snapshot_id=uuid4())
+    _, _, blocked_run = compared_feed(conn, tmp_path, b"0010,1,-1\n", dataset_id=ident)
+    with pytest.raises(IngestionError, match="nonblocked"):
+        create_comparison(conn, blocked_run)
+    with pytest.raises(IngestionError, match="report does not exist"):
+        comparison_report(conn, uuid4())
+
+
+def test_delta_projection_cross_row_validation_and_blocked_reference(conn, tmp_path):
+    c = Contract.model_validate(
+        business_contract().model_dump()
+        | {"rules": [{"kind": "unique", "id": "unique-stock", "fields": ["stock"]}]}
+    )
+    ident, _, base_run = compared_feed(conn, tmp_path, b"0001,10,5\n", contract=c)
+    base = create_comparison(conn, base_run)
+    _, _, delta_run = compared_feed(
+        conn, tmp_path, b"0002,12,5\n", dataset_id=ident, mode="delta", contract=c
+    )
+    assert validation_report(conn, delta_run)["outcome"] == "pass"
+    proposal = create_comparison(conn, delta_run, reference_id=base)
+    report_ = comparison_report(conn, proposal)
+    assert report_["projection"]["outcome"] == "block"
+    assert report_["projection"]["counts"]["error"] == 2
+    findings = report_["projection"]["findings"]
+    assert {item["projection_ordinal"] for item in findings} == {1, 2}
+    assert len({item["record_key"] for item in findings}) == 2
+    assert {item["source_row"] for item in findings} == {2}
+    with pytest.raises(IngestionError, match="Blocked proposals"):
+        create_comparison(conn, delta_run, reference_id=proposal)
+
+
+def test_cross_dataset_and_incompatible_contract_guard(conn, tmp_path):
+    ident, _, base_run = compared_feed(conn, tmp_path, BASE_ROWS)
+    baseline = create_comparison(conn, base_run)
+    snapshot = seed_accepted_snapshot(conn, ident, base_run, baseline)
+    other = init_dataset(
+        conn, **(supplier_args() | {"dataset_slug": "other", "dataset_name": "Other"})
+    )
+    _, _, other_run = compared_feed(conn, tmp_path, FULL_ROWS, dataset_id=other)
+    with pytest.raises(IngestionError, match="Preview reference"):
+        create_comparison(conn, other_run, reference_id=baseline)
+    with pytest.raises(IngestionError, match="Accepted snapshot"):
+        create_comparison(conn, other_run, snapshot_id=snapshot)
+    incompatible = Contract.model_validate(
+        business_contract().model_dump() | {"primary_key": ["stock"]}
+    )
+    _, _, changed_run = compared_feed(
+        conn, tmp_path, FULL_ROWS, dataset_id=ident, contract=incompatible
+    )
+    with pytest.raises(IngestionError, match="typed field shape"):
+        create_comparison(conn, changed_run, reference_id=baseline)
+
+
+def test_immutable_comparison_evidence_and_corrupt_reference(conn, tmp_path):
+    ident, _, base_run = compared_feed(conn, tmp_path, BASE_ROWS)
+    baseline = create_comparison(conn, base_run)
+    for model, attr in (
+        (ComparisonRun, ComparisonRun.id),
+        (ComparisonRecord, ComparisonRecord.comparison_id),
+        (ComparisonChange, ComparisonChange.comparison_id),
+    ):
+        rejected(
+            conn, lambda model=model, attr=attr: conn.execute(delete(model).where(attr == baseline))
+        )
+    rejected(
+        conn,
+        lambda: conn.execute(
+            update(ComparisonRun).where(ComparisonRun.id == baseline).values(added=1)
+        ),
+    )
+    _, _, candidate = compared_feed(conn, tmp_path, FULL_ROWS, dataset_id=ident)
+    data = {"sku": "extra", "price": "1", "stock": 1}
+    conn.execute(
+        insert(ComparisonRecord).values(
+            comparison_id=baseline,
+            record_key=record_key(business_contract(), data),
+            source_row=9,
+            data=data,
+        )
+    )
+    with pytest.raises(IngestionError, match="recorded state"):
+        create_comparison(conn, candidate, reference_id=baseline)
+
+
+def test_comparison_atomic_rollback_and_detail_cap(conn, tmp_path, monkeypatch):
+    _, _, run_id = compared_feed(conn, tmp_path, BASE_ROWS)
+    with (
+        pytest.raises(RuntimeError, match="abort"),
+        conn.begin_nested(),
+        patch("dataguard.comparison.service.audit", side_effect=RuntimeError("abort")),
+    ):
+        create_comparison(conn, run_id)
+    for model in (ComparisonRun, ComparisonRecord, ComparisonChange):
+        assert conn.execute(select(model.__table__)).first() is None
+    monkeypatch.setattr("dataguard.comparison.engine.MAX_CHANGE_DETAILS", 1)
+    ident = create_comparison(conn, run_id)
+    report_ = comparison_report(conn, ident)
+    assert report_["change_count"] == 3 and report_["stored_change_count"] == 1
+    assert report_["omitted_change_count"] == 2
+    assert len(conn.execute(select(ComparisonRecord.record_key)).all()) == 3
+    # The count guard also detects an extra detail appended by a direct DB operator.
+    other = next(
+        key
+        for key in conn.execute(select(ComparisonRecord.record_key)).scalars()
+        if key != report_["changes"][0]["record_key"]
+    )
+    record = conn.execute(
+        select(ComparisonRecord.data, ComparisonRecord.source_row).where(
+            ComparisonRecord.record_key == other
+        )
+    ).one()
+    conn.execute(
+        insert(ComparisonChange).values(
+            comparison_id=ident,
+            ordinal=1,
+            record_key=other,
+            kind="added",
+            changed_fields=[],
+            after_data=record.data,
+            after_source_row=record.source_row,
+        )
+    )
+    with pytest.raises(IngestionError, match="Stored change count"):
+        comparison_report(conn, ident)
+
+
+def test_phase4_migration_preserves_legacy_report_and_requires_revalidation(pg, tmp_path):
+    engine, cfg, _ = pg
+    command.downgrade(cfg, "20261224_0003")
+    assert "comparison_runs" not in inspect(engine).get_table_names()
+    with engine.begin() as conn:
+        ident, submission = staged_inventory(conn, tmp_path, rows=b"0001,12.50,3\n0002,14.50,4\n")
+        c = business_contract()
+        published = publish_contract(conn, ident, c)
+        run_id = add(
+            conn,
+            ValidationRun,
+            dataset_id=ident,
+            submission_id=submission,
+            contract_version_id=UUID(published["contract_id"]),
+            status="succeeded",
+            outcome="pass",
+            row_count=2,
+            finished_at=datetime.now(UTC),
+        )
+        conn.execute(
+            text("""INSERT INTO validation_summaries
+            (validation_run_id,engine_version,contract_sha256,error_count,warning_count,info_count,stored_issue_count)
+            VALUES (:run_id, '1.0.0', :digest, 0, 0, 0, 0)"""),
+            {"run_id": run_id, "digest": contract_digest(c)},
+        )
+    try:
+        command.upgrade(cfg, "head")
+        with engine.begin() as conn:
+            assert report(conn, submission)["rows"] == 2
+            assert validation_report(conn, run_id)["outcome"] == "pass"
+            with pytest.raises(IngestionError, match="Revalidate"):
+                create_comparison(conn, run_id)
+            fresh = validate_submission(conn, submission, UUID(published["contract_id"]))
+            assert comparison_report(conn, create_comparison(conn, fresh))["projected_rows"] == 2
+        command.check(cfg)
+    finally:
+        command.downgrade(cfg, "base")
+        command.upgrade(cfg, "head")
+
+
+def test_legacy_and_corrupt_accepted_snapshots_fail_closed(conn, tmp_path):
+    old = dataset(conn, "old-comparison")
+    legacy_run = run(conn, old)
+    legacy_snapshot = accept(conn, old, legacy_run)
+    _, _, new_run = compared_feed(conn, tmp_path, FULL_ROWS, dataset_id=old[1])
+    with pytest.raises(IngestionError, match="Historical contract format"):
+        create_comparison(conn, new_run, snapshot_id=legacy_snapshot)
+    ident, _, base_run = compared_feed(conn, tmp_path, BASE_ROWS)
+    base = create_comparison(conn, base_run)
+    snapshot = seed_accepted_snapshot(conn, ident, base_run, base)
+    original = conn.scalar(
+        select(SnapshotRecord.record_key).where(SnapshotRecord.snapshot_id == snapshot).limit(1)
+    )
+    conn.execute(
+        update(SnapshotRecord)
+        .where(SnapshotRecord.snapshot_id == snapshot, SnapshotRecord.record_key == original)
+        .values(record_key="f" * 64)
+    )
+    _, _, candidate = compared_feed(conn, tmp_path, FULL_ROWS, dataset_id=ident)
+    with pytest.raises(IngestionError, match="canonical keys"):
+        create_comparison(conn, candidate, snapshot_id=snapshot)
+
+
+def test_concurrent_comparisons_are_independent_and_preserve_head(pg, tmp_path):
+    engine, cfg, _ = pg
+    with engine.begin() as conn:
+        ident, _, baseline_run = compared_feed(conn, tmp_path, BASE_ROWS)
+        baseline = create_comparison(conn, baseline_run)
+        _, _, candidate = compared_feed(conn, tmp_path, FULL_ROWS, dataset_id=ident)
+    try:
+        barrier = Barrier(2)
+
+        def execute(_):
+            barrier.wait(timeout=10)
+            with engine.begin() as conn:
+                return create_comparison(conn, candidate, reference_id=baseline)
+
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            results = list(pool.map(execute, range(2)))
+        assert results[0] != results[1]
+        with engine.connect() as conn:
+            a, b = [comparison_report(conn, ident) for ident in results]
+            assert a | {"comparison_id": b["comparison_id"]} == b
+            assert len(conn.execute(select(ComparisonRun.id)).all()) == 3
+            assert conn.execute(select(DatasetHead.dataset_id)).first() is None
     finally:
         command.downgrade(cfg, "base")
         command.upgrade(cfg, "head")

@@ -1,6 +1,6 @@
-# DataGuard — Phase 3
+# DataGuard — Phase 4
 
-DataGuard is a working name for a self-hosted supplier data validation and approval platform. The current local-development release adds immutable contracts and business validation to CSV/XLSX ingestion and the Phase 1 foundation: a versioned PostgreSQL schema, FastAPI readiness API, React status page, locked dependencies, Docker Compose and CI. It is not a finished data quality product.
+DataGuard is a working name for a self-hosted supplier data validation and approval platform. The current local-development release supports CSV/XLSX ingestion, immutable contracts, business validation, historical comparison and proposed datasets. Its foundation includes a versioned PostgreSQL schema, FastAPI readiness API, React status page, locked dependencies, Docker Compose and CI. It is not a finished data quality product.
 
 ## Start with Docker
 
@@ -101,6 +101,28 @@ explicit, and validation does not approve data or change a snapshot.
 
 See the complete [contract and validation specification](docs/validation.md).
 
+## Compare a new supplier feed
+
+Use a full, nonblocked validation as the first proposed reference (or an existing
+accepted snapshot if available). The example files `inventory-baseline.csv`,
+`inventory-next-full.csv` and `inventory-next-delta.csv` demonstrate the
+difference between full replacement and delta upsert.
+
+```sh
+docker compose exec -T api dataguard compare --run-id BASELINE_VALIDATION_UUID
+docker compose exec -T api dataguard compare --run-id NEXT_VALIDATION_UUID \
+  --reference-id BASELINE_COMPARISON_UUID
+docker compose exec -T api dataguard comparison-report --comparison-id COMPARISON_UUID
+```
+
+An explicitly named reference is a preview, not an accepted snapshot. The
+original Phase 2 example contains errors; use the new valid files for comparisons.
+Revalidate any pre-Phase-4 submission to capture its input fingerprint.
+
+See the [historical comparison specification](docs/comparison.md) for a detailed
+description of baseline selection, full/delta rules, digests, privacy, and
+projection validation. Phase 4 never changes accepted history.
+
 ## Verification
 
 Run `./scripts/verify.sh --quick` from the repository root for a reproducible local check without PostgreSQL, or set the dedicated test URL below and run `./scripts/verify.sh` for the full test suite. Docker smoke tests are separate.
@@ -150,7 +172,7 @@ npm run build
 
 ## Scope and safety
 
-- Local CLI ingestion, staging, contract publishing and business validation are implemented. No remote uploads, business-data HTTP endpoints, authentication, role management, schedulers or approval service are implemented yet.
+- Local CLI ingestion, staging, contract publishing, business validation and historical comparison are implemented. No remote uploads, business-data HTTP endpoints, authentication, role management, schedulers or approval service are implemented yet.
 - The schema enforces same-dataset lineage and basic result/approval integrity; future service code must enforce lifecycle transitions, version immutability, and atomic acceptance.
 - Ports are bound to loopback; do not expose this development stack directly to the public internet or use it for real customer data yet.
 - See [architecture](docs/architecture.md), [verification](docs/verification.md), [contributing](CONTRIBUTING.md), and [security](SECURITY.md).

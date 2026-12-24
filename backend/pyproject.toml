@@ -1,7 +1,7 @@
 [project]
 name = "dataguard-foundation"
-version = "0.3.0"
-description = "Self-hosted supplier data quality platform — Phase 3 business validation"
+version = "0.4.0"
+description = "Self-hosted supplier data quality platform — Phase 4 historical comparison"
 readme = "README.md"
 requires-python = ">=3.12,<3.14"
 license = "Apache-2.0"

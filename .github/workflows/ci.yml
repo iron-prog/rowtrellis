@@ -97,7 +97,7 @@ jobs:
           python -c "import json; assert json.load(open('/tmp/dataguard-ready.json'))['status'] == 'ok'"
           curl --fail --silent http://127.0.0.1:8000/health/live
           curl --fail --silent http://127.0.0.1:8080/ | grep -q 'DataGuard'
-          docker compose exec -T db psql -U dataguard -d dataguard -tAc 'SELECT version_num FROM alembic_version' | grep -Fx '20261224_0003'
+          docker compose exec -T db psql -U dataguard -d dataguard -tAc 'SELECT version_num FROM alembic_version' | grep -Fx '20261224_0004'
       - name: Verify synthetic CSV ingestion and business validation
         run: |
           set -euo pipefail
@@ -116,6 +116,30 @@ jobs:
           RUN_ID=$(python -c 'import json; print(json.load(open("/tmp/dataguard-validation.json"))["validation_run_id"])')
           docker compose exec -T api dataguard validation-report --run-id "$RUN_ID" > /tmp/dataguard-validation-report.json
           cmp /tmp/dataguard-validation.json /tmp/dataguard-validation-report.json
+      - name: Verify historical comparison in the runtime image
+        run: |
+          set -euo pipefail
+          docker compose cp examples/inventory-baseline.csv api:/tmp/baseline.csv
+          docker compose cp examples/inventory-next-full.csv api:/tmp/next-full.csv
+          docker compose cp examples/inventory-next-delta.csv api:/tmp/next-delta.csv
+          DATASET_ID=$(python -c 'import json; print(json.load(open("/tmp/dataguard-ingestion.json"))["dataset_id"])')
+          CONTRACT_ID=$(python -c 'import json; print(json.load(open("/tmp/dataguard-validation.json"))["contract_id"])')
+          validate_feed() {
+            local file="$1" mode="$2" submission
+            submission=$(docker compose exec -T api dataguard ingest --dataset-id "$DATASET_ID" --file "$file" --mapping /tmp/mapping.json --feed-mode "$mode" | python -c 'import json,sys; print(json.load(sys.stdin)["submission_id"])')
+            docker compose exec -T api dataguard validate --submission-id "$submission" --contract-id "$CONTRACT_ID" | python -c 'import json,sys; r=json.load(sys.stdin); assert r["outcome"]=="pass"; print(r["validation_run_id"])'
+          }
+          BASE_RUN=$(validate_feed /tmp/baseline.csv full)
+          docker compose exec -T api dataguard compare --run-id "$BASE_RUN" > /tmp/dataguard-baseline.json
+          BASE_ID=$(python -c 'import json; print(json.load(open("/tmp/dataguard-baseline.json"))["comparison_id"])')
+          FULL_RUN=$(validate_feed /tmp/next-full.csv full)
+          docker compose exec -T api dataguard compare --run-id "$FULL_RUN" --reference-id "$BASE_ID" > /tmp/dataguard-full.json
+          DELTA_RUN=$(validate_feed /tmp/next-delta.csv delta)
+          docker compose exec -T api dataguard compare --run-id "$DELTA_RUN" --reference-id "$BASE_ID" > /tmp/dataguard-delta.json
+          python -c 'import json; f=json.load(open("/tmp/dataguard-full.json")); d=json.load(open("/tmp/dataguard-delta.json")); assert f["counts"]=={"added":1,"modified":1,"removed":1,"unchanged":1,"carried":0}; assert d["counts"]=={"added":1,"modified":1,"removed":0,"unchanged":0,"carried":2}; assert f["projection"]["outcome"]==d["projection"]["outcome"]=="pass"'
+          COMPARISON_ID=$(python -c 'import json; print(json.load(open("/tmp/dataguard-delta.json"))["comparison_id"])')
+          docker compose exec -T api dataguard comparison-report --comparison-id "$COMPARISON_ID" > /tmp/dataguard-comparison-report.json
+          cmp /tmp/dataguard-delta.json /tmp/dataguard-comparison-report.json
       - name: Verify restart and persistent database schema
         run: |
           set -euo pipefail
@@ -132,7 +156,10 @@ jobs:
           RUN_ID=$(python -c 'import json; print(json.load(open("/tmp/dataguard-validation.json"))["validation_run_id"])')
           docker compose exec -T api dataguard validation-report --run-id "$RUN_ID" > /tmp/dataguard-restarted-report.json
           cmp /tmp/dataguard-validation.json /tmp/dataguard-restarted-report.json
-          docker compose exec -T db psql -U dataguard -d dataguard -tAc 'SELECT version_num FROM alembic_version' | grep -Fx '20261224_0003'
+          COMPARISON_ID=$(python -c 'import json; print(json.load(open("/tmp/dataguard-delta.json"))["comparison_id"])')
+          docker compose exec -T api dataguard comparison-report --comparison-id "$COMPARISON_ID" > /tmp/dataguard-restarted-comparison.json
+          cmp /tmp/dataguard-delta.json /tmp/dataguard-restarted-comparison.json
+          docker compose exec -T db psql -U dataguard -d dataguard -tAc 'SELECT version_num FROM alembic_version' | grep -Fx '20261224_0004'
       - name: Logs on failure
         if: failure()
         run: docker compose logs --no-color

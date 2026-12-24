@@ -20,6 +20,9 @@
 | validation_summaries | Engine version, contract digest and exact issue totals with retained count |
 | validation_runs | Dataset, submission, contract version, optional previous baseline, execution outcome |
 | issues | Structured findings with severity and source row |
+| comparison_runs | Captured baseline, validation input and contract digests, change totals and projected validation |
+| comparison_records | Complete proposed canonical dataset, not accepted history |
+| comparison_changes | Bounded old/new change evidence for local review |
 | approvals | Individual decision on a succeeded run; blocked outcomes cannot be approved |
 | snapshots / snapshot_records | Approved snapshots and keyed canonical data |
 | dataset_heads | Current accepted snapshot, one pointer per dataset |
@@ -27,7 +30,7 @@
 
 Composite foreign keys prevent using another dataset's submission, contract, baseline or accepted snapshot. Snapshots reference an explicitly approved run; approvals reference the run result and cannot approve blocked or queued runs. JSONB object/domain checks, unique keys and positive values provide additional database-level guardrails.
 
-The schema is **not** an authorization system and does not independently make all rows immutable. The future application must authorize access by workspace, preserve the contract-version immutability enforced by the Phase 3 trigger, preserve accepted snapshots, and update heads transactionally. In a future phase, approval must lock the dataset, verify that the validation run still uses its current accepted baseline (or request revalidation), insert an approved snapshot and update the pointer in one transaction. Rules for full vs delta feeds determine comparison semantics; a missing row must not imply deletion unless explicitly allowed.
+The schema is **not** an authorization system and does not independently make all rows immutable. The future application must authorize access by workspace, preserve the contract-version immutability enforced by the Phase 3 trigger, preserve accepted snapshots, and update heads transactionally. In a future phase, approval must lock the dataset, verify that the comparison uses the current accepted baseline (or request recomparison), insert an approved snapshot and update the pointer in one transaction. Rules for full vs delta feeds determine comparison semantics; a missing row must not imply deletion unless explicitly allowed.
 
 ## API today
 
@@ -76,6 +79,29 @@ do not downgrade a live installation casually.
 
 See [validation.md](validation.md) for the contract, outcome and resource semantics.
 
+## Phase 4 comparison
+
+```mermaid
+flowchart TD
+    A[Validated incoming rows + input digest] --> C[Typed key index and comparison]
+    B[Accepted snapshot or explicit preview reference] --> C
+    C --> D[Full replacement or delta upsert proposal]
+    D --> E[Revalidate entire projected dataset]
+    C --> F[Exact counts + retained changes]
+    E --> G[Atomic comparison evidence + projected records]
+    F --> G
+    G --> H[Local JSON report]
+```
+
+Comparison has no approval side effects. Baseline selection captures the accepted
+head under the dataset lock, or uses an explicitly identified preview. Typed
+identity and state digests are stable across row order and decimal scale. A
+prospective dataset is revalidated in full so delta merges cannot bypass
+cross-row business rules. See [comparison.md](comparison.md). The additive
+migration introduces comparison evidence tables and a nullable fingerprint on
+existing validation summaries; legacy runs require revalidation before comparison.
+Downgrading removes Phase 4 comparison evidence and fingerprints.
+
 ## Remaining decisions
 
-Phase 4 will introduce historical comparison and full/delta semantics. Auth, secure uploads, storage retention/reconciliation, task processing, and data access endpoints are deliberately absent. We will add a worker only when real processing time and operational needs justify it. No third-party AI or cloud data transmission is needed for this core.
+Phase 5 will introduce human approval and accepted snapshot promotion. Auth, secure uploads, storage retention/reconciliation, task processing, and data access endpoints are deliberately absent. We will add a worker only when real processing time and operational needs justify it. No third-party AI or cloud data transmission is needed for this core.

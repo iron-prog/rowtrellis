@@ -1,9 +1,7 @@
 # Business validation: contract schema v1
 
 Phase 3 evaluates a **single normalized submission** against one explicitly chosen
-immutable contract version. Phase 4 will compare submissions against accepted
-history. No historical comparison, dataset acceptance, approval or deletion is
-performed by these commands.
+immutable contract version. Phase 4 separately compares validated submissions against historical references and validates the proposed dataset. Validation itself does not perform historical comparison, dataset acceptance, approval or deletion. See [comparison.md](comparison.md).
 
 ## Contract document
 

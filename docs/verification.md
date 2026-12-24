@@ -80,3 +80,41 @@ this workspace; Docker image runtime and hosted CI, including restart/report
 persistence, need local or CI execution. No new dependency security audit or
 production security assessment is claimed. Phase 4 history/comparison, approval
 workflow and browser/customer-facing auth remain intentionally out of scope.
+
+# Phase 4 verification record — 2026-12-24
+
+Tests were executed with the locked Python dependencies, native PostgreSQL 16.2,
+and synthetic data. No existing user database was modified.
+
+| Check | Result |
+|---|---|
+| Locked backend install, Ruff lint and formatting, strict mypy | Pass (20 source files type checked) |
+| Backend tests | 284 passed, 0 skipped (219 non-PostgreSQL, 65 real PostgreSQL) |
+| Branch-aware coverage | 98.78% of 1,468 statements and 492 branches; 90% threshold passed |
+| Pure comparison | Exact decimal and typed composite keys, row-order independence, full/delta, null replacement, declared-field projection, schema compatibility and resource limits: pass |
+| Database integration | Initial/accepted/older/preview baseline selection, cross-dataset denial, stale and legacy validation guards, projected uniqueness/requiredness, immutable evidence, corrupt baseline detection, concurrency, rollback and bounded details: pass |
+| Additive migration | Existing Phase 3 reports/rows preserved, pre-upgrade validation fingerprints remain null and require fresh validation, round trip on disposable DB, offline SQL and ORM consistency: pass |
+
+Separate pure-engine stress check: two disjoint inputs, each 25,000 rows and 20
+integer fields (1,000,000 total cells). Full comparison correctly counted 25,000
+additions and 25,000 removals, retained 10,000 detailed changes, and produced
+25,000 proposed rows. Projected validation passed. The same two inputs in delta
+mode exceeded the limit and were rejected. One isolated Linux process measured
+8.59s including indexing, comparison, state digest check and oversized-delta
+rejection (5.00s indexing), peak process RSS 82.6 MiB. This is an observation
+of pure-engine behavior, not a service throughput guarantee or a database benchmark.
+
+No new third-party dependencies. The Docker daemon is unavailable in the
+verification workspace; the image runtime and hosted GitHub CI must be verified
+on the user's machine or infrastructure. The project remains local-only; no
+production security audit, acceptance policy or approval workflow is claimed.
+
+Final full verification (`scripts/verify.sh`, full mode) also passed frontend
+TypeScript, all 6 Vitest tests and the Vite production build. Native CLI smoke
+using the example inventory feeds verified initial (3 additions), full (1
+addition, 1 modification, 1 removal, 1 unchanged) and delta (1 addition, 1
+modification, 2 carried) comparisons; all projected outcomes passed. Report
+retrieval matched the persisted default report, and explicit value disclosure
+returned the expected detailed evidence. An existing Phase 3 report was
+preserved byte for byte on upgrade, and a legacy passing run was rejected
+until revalidation. Compose configuration, actionlint and shell syntax passed.

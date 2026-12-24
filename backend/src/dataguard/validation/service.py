@@ -29,6 +29,7 @@ from dataguard.models import (
 )
 from dataguard.validation.contract import ENGINE_VERSION, Contract, contract_digest
 from dataguard.validation.engine import NORMALIZATION_CODES, validate
+from dataguard.validation.provenance import staging_digest
 
 STATUS_BY_OUTCOME = {"pass": "ready", "review": "review", "block": "blocked"}
 
@@ -185,7 +186,13 @@ def load_staging(conn: Connection, submission_id: UUID) -> tuple[MappingSpec, li
 def validate_submission(conn: Connection, submission_id: UUID, contract_id: UUID) -> UUID:
     # One transaction owns the submission state and all validation evidence.
     submission = conn.execute(
-        select(Submission.dataset_id, Submission.status, Supplier.workspace_id)
+        select(
+            Submission.dataset_id,
+            Submission.status,
+            Supplier.workspace_id,
+            Submission.feed_mode,
+            Submission.sha256,
+        )
         .join(Dataset, Dataset.id == Submission.dataset_id)
         .join(Supplier, Supplier.id == Dataset.supplier_id)
         .where(Submission.id == submission_id)
@@ -238,6 +245,9 @@ def validate_submission(conn: Connection, submission_id: UUID, contract_id: UUID
             validation_run_id=run_id,
             engine_version=ENGINE_VERSION,
             contract_sha256=contract_digest(contract),
+            staging_sha256=staging_digest(
+                mapping, rows, feed_mode=submission.feed_mode, source_sha256=submission.sha256
+            ),
             error_count=result.counts["error"],
             warning_count=result.counts["warning"],
             info_count=result.counts["info"],

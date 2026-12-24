@@ -1,4 +1,4 @@
 """DataGuard."""
 
-__version__ = "0.3.0"
-SCHEMA_REVISION = "20261224_0003"
+__version__ = "0.4.0"
+SCHEMA_REVISION = "20261224_0004"

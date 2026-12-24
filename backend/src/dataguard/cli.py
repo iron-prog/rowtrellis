@@ -10,6 +10,7 @@ from uuid import UUID
 from pydantic import ValidationError
 from sqlalchemy.exc import SQLAlchemyError
 
+from dataguard.comparison.service import comparison_report, create_comparison
 from dataguard.config import Settings
 from dataguard.db import build_engine, database_ready
 from dataguard.ingestion.parsers import read_bounded
@@ -21,7 +22,7 @@ from dataguard.validation.service import publish_contract, validate_submission, 
 
 def _parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
-        prog="dataguard", description="Local supplier ingestion and validation"
+        prog="dataguard", description="Local supplier ingestion, validation and comparison"
     )
     commands = parser.add_subparsers(dest="command", required=True)
     setup = commands.add_parser("init-dataset", help="Create or retrieve a local dataset")
@@ -51,6 +52,23 @@ def _parser() -> argparse.ArgumentParser:
     execute.add_argument("--contract-id", type=UUID, required=True)
     result = commands.add_parser("validation-report", help="Retrieve a persisted validation report")
     result.add_argument("--run-id", type=UUID, required=True)
+    diff = commands.add_parser(
+        "compare", help="Compare a validated submission to a historical baseline"
+    )
+    diff.add_argument("--run-id", type=UUID, required=True)
+    baseline = diff.add_mutually_exclusive_group()
+    baseline.add_argument("--snapshot-id", type=UUID, help="Explicit accepted historical snapshot")
+    baseline.add_argument(
+        "--reference-id", type=UUID, help="Explicit unapproved comparison preview"
+    )
+    diff.add_argument(
+        "--include-values", action="store_true", help="Include private before/after values"
+    )
+    history = commands.add_parser("comparison-report", help="Retrieve a persisted comparison")
+    history.add_argument("--comparison-id", type=UUID, required=True)
+    history.add_argument(
+        "--include-values", action="store_true", help="Include private before/after values"
+    )
     return parser
 
 
@@ -104,8 +122,22 @@ def main(argv: list[str] | None = None) -> int:
                 elif args.command == "validate":
                     run_id = validate_submission(conn, args.submission_id, args.contract_id)
                     result = validation_report(conn, run_id)
-                else:
+                elif args.command == "validation-report":
                     result = validation_report(conn, args.run_id)
+                elif args.command == "compare":
+                    comparison_id = create_comparison(
+                        conn,
+                        args.run_id,
+                        snapshot_id=args.snapshot_id,
+                        reference_id=args.reference_id,
+                    )
+                    result = comparison_report(
+                        conn, comparison_id, include_values=args.include_values
+                    )
+                else:
+                    result = comparison_report(
+                        conn, args.comparison_id, include_values=args.include_values
+                    )
         finally:
             engine.dispose()
         print(json.dumps(result, indent=2, ensure_ascii=True))
