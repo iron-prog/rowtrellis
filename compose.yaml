@@ -1,0 +1,59 @@
+name: dataguard
+x-backend: &backend
+  image: dataguard-backend:local
+  build:
+    context: ./backend
+  environment:
+    DATAGUARD_DB_HOST: db
+    DATAGUARD_DB_NAME: dataguard
+    DATAGUARD_DB_USER: dataguard
+    DATAGUARD_DB_PASSWORD: ${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in .env}
+    DATAGUARD_STORAGE_DIR: /data
+services:
+  db:
+    image: postgres:16-bookworm
+    environment:
+      POSTGRES_DB: dataguard
+      POSTGRES_USER: dataguard
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in .env}
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    ports:
+      - "127.0.0.1:${DATAGUARD_DB_PORT:-5432}:5432"
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U dataguard -d dataguard"]
+      interval: 3s
+      timeout: 3s
+      retries: 20
+  migrate:
+    <<: *backend
+    command: ["alembic", "upgrade", "head"]
+    depends_on:
+      db:
+        condition: service_healthy
+    restart: "no"
+  api:
+    <<: *backend
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+    ports:
+      - "127.0.0.1:${DATAGUARD_API_PORT:-8000}:8000"
+    volumes:
+      - files:/data
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/health/ready', timeout=3).close()"]
+      interval: 5s
+      timeout: 5s
+      retries: 15
+  web:
+    build:
+      context: ./frontend
+    depends_on:
+      api:
+        condition: service_healthy
+    ports:
+      - "127.0.0.1:${DATAGUARD_WEB_PORT:-8080}:8080"
+volumes:
+  pgdata:
+  files:

@@ -1,0 +1,16 @@
+:root { font-family: system-ui, sans-serif; color: #182c27; background: #f3f6f4; }
+* { box-sizing: border-box; }
+body { margin: 0; }
+main { max-width: 760px; margin: 0 auto; padding: 28px 20px; }
+header { display: flex; align-items: center; justify-content: space-between; border-bottom: 1px solid #d5dfd9; padding-bottom: 18px; }
+header strong { font-size: 1.25rem; letter-spacing: -.04em; }
+header span, .note { color: #465f55; }
+section { background: white; padding: 32px; margin-top: 32px; border: 1px solid #d5dfd9; border-radius: 12px; }
+h1 { font-size: clamp(1.4rem, 5vw, 2rem); margin: 0 0 24px; }
+.status { display: flex; align-items: center; gap: 12px; min-height: 48px; }
+.dot { border-radius: 50%; width: 12px; height: 12px; background: #7d8c85; flex: none; }
+.dot.ready { background: #26745c; } .dot.problem { background: #b05030; }
+button { background: #205d4d; color: white; border: 0; border-radius: 6px; padding: 12px 18px; font: inherit; cursor: pointer; margin-top: 16px; }
+button:disabled { opacity: .55; cursor: default; }
+button:focus-visible { outline: 3px solid #315a88; outline-offset: 3px; }
+.note { font-size: .92rem; line-height: 1.5; }
