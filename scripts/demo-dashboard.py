@@ -309,7 +309,7 @@ def main():
         click("+ New dataset")
         # There is also a directory filter, so select the supplier within the creation form.
         form = page.locator("form").filter(has=page.get_by_label("Dataset name"))
-        form.get_by_label("Supplier", exact=True).select_option(label="QA Supplier")
+        form.get_by_role("combobox").select_option(label="QA Supplier")
         form.get_by_label("Dataset name").fill("Inventory QA")
         form.get_by_role("button", name="Create dataset", exact=True).click()
         heading("Inventory QA")
