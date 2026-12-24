@@ -1,6 +1,6 @@
-# DataGuard — Phase 6
+# DataGuard — Phase 7
 
-DataGuard is a working name for a self-hosted supplier data validation and approval platform. The current local-development release supports CSV/XLSX ingestion, immutable contracts, business validation, historical comparison, explicit approval and immutable accepted snapshot history. Its foundation includes a versioned PostgreSQL schema, authenticated FastAPI REST API, React status page, locked dependencies, Docker Compose and CI. It is not a finished data quality product.
+DataGuard is a working name for a self-hosted supplier data validation and approval platform. The current local-development release supports CSV/XLSX ingestion, immutable contracts, business validation, historical comparison, explicit approval and immutable accepted snapshot history. Its foundation includes a versioned PostgreSQL schema, authenticated FastAPI REST API, interactive React customer dashboard, locked dependencies, Docker Compose and CI. It is a local-development MVP, not a production deployment.
 
 ## Start with Docker
 
@@ -17,7 +17,9 @@ curl -f http://127.0.0.1:8000/health/live
 curl -f http://127.0.0.1:8000/health/ready
 ```
 
-Open http://127.0.0.1:8080 for the status page and http://127.0.0.1:8000/docs for the interactive REST API. The one-shot `migrate` service must complete successfully before the API starts. The API is ready only when the database reports exactly the expected migration revision. If it isn't ready, inspect `docker compose logs migrate api db`. Port overrides are in `.env.example`.
+Open http://127.0.0.1:8080 for the customer dashboard and http://127.0.0.1:8000/docs for the interactive REST API. The one-shot `migrate` service must complete successfully before the API starts. The API is ready only when the database reports exactly the expected migration revision. If it isn't ready, inspect `docker compose logs migrate api db`. Port overrides are in `.env.example`.
+
+Sign in with your existing provisioned DataGuard username and password. Use the workspace selector to manage suppliers, datasets, contracts, uploads, validation reports, comparisons, approval decisions, snapshot history, members and audit events according to your role. See [the dashboard guide](docs/dashboard.md) for a complete walkthrough and browser smoke test.
 
 Stop without deleting data using `docker compose down`. Do **not** add `-v` unless you intend to delete the local database and files. Changing the Postgres password in `.env` after a named volume is initialized does not automatically change the database role password.
 

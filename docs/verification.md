@@ -195,3 +195,33 @@ environment:
   The CLI head and complete snapshot history JSON were byte-identical before
   and after migration; Alembic reported no metadata differences. Downgrading
   after provisioning users failed as intended and readiness remained 0.6.0.
+
+## Phase 7 — interactive customer dashboard
+
+- All 340 backend tests passed against real PostgreSQL 16.2 and Python
+  3.12.16; branch-aware coverage was 95.81% (90% required).
+  The new PostgreSQL test checks exact empty and populated workspace
+  counts, cross-workspace and role denial, CSV/XLSX inspection including
+  multiple worksheets, unknown and invalid sheets, and no staging during
+  inspection. The existing ingestion, validation, comparison, approval,
+  snapshot, authentication, authorization and migration suites still pass.
+- Ruff lint and format, strict mypy (29 source files), and offline Alembic
+  SQL generation passed. The schema remains 0006.
+- Frontend: 27 tests across four test files, TypeScript typecheck, and Vite
+  production build passed. Tests cover exact data transport, query scoping,
+  role capability mapping, file bounds, column mapping/import, safe error
+  handling, and server-rendered component structure/role visibility.
+- The expanded synthetic REST smoke workflow passed against native
+  Uvicorn and PostgreSQL through the production Vite preview proxy; it
+  published two accepted snapshots and verified 401/403/404, membership
+  removal, session revocation, read-only file preview and scoped overview counts using real HTTP.
+- The browser smoke script's generated two-sheet XLSX fixture was parsed
+  successfully by the actual ingestion parser. Its Python syntax and CI
+  YAML parse checks passed.
+- Browser E2E and visual verification remain pending: the installed
+  Chromium launcher pointed to a missing executable, and downloading
+  Playwright's Chromium returned HTTP 403 in this environment. No browser
+  interaction, screenshot, or mobile-layout success is claimed. The
+  reproducible browser smoke test is wired into the Docker Compose CI job
+  and documented for local execution. The Docker daemon was not available,
+  so nginx container execution and its new static CSP are also pending.

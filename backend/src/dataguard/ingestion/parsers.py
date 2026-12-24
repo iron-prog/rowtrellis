@@ -181,6 +181,38 @@ def _check_xlsx(data: bytes) -> None:
         raise IngestionError("invalid_xlsx", "Invalid XLSX archive") from None
 
 
+def xlsx_sheet_names(data: bytes) -> list[str]:
+    """Inspect only data worksheet names, with the same archive and XML policy."""
+    _check_xlsx(data)
+    if not openpyxl.DEFUSEDXML:
+        raise IngestionError("xml_protection", "Protected XLSX XML parser is unavailable")
+    try:
+        workbook = openpyxl.load_workbook(
+            io.BytesIO(data), read_only=True, data_only=False, keep_links=False
+        )
+        try:
+            return [
+                name
+                for name in workbook.sheetnames
+                if isinstance(workbook[name], ReadOnlyWorksheet)
+            ]
+        finally:
+            workbook.close()
+    except (
+        zipfile.BadZipFile,
+        InvalidFileException,
+        DefusedXmlException,
+        ParseError,
+        KeyError,
+        ValueError,
+        TypeError,
+        IndexError,
+        OSError,
+        OverflowError,
+    ):
+        raise IngestionError("invalid_xlsx", "Could not parse XLSX workbook") from None
+
+
 def parse_xlsx(data: bytes, sheet: str | None) -> ParsedTable:
     _check_xlsx(data)
     if not openpyxl.DEFUSEDXML:

@@ -16,3 +16,4 @@ dist/
 data/
 *.log
 .DS_Store
+.dashboard-qa/

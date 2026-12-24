@@ -433,3 +433,80 @@ def test_membership_revocation_serializes_with_write(setup):
     with pytest.raises(AccessError) as exc, authorized(engine, writer, w1, "write"):
         pass
     assert exc.value.status == 404
+
+
+def test_dashboard_counts_and_preview_are_scoped_and_read_only(setup):
+    import io
+
+    import openpyxl
+
+    client, engine, ids, w1, w2 = setup
+    admin = token(client, "admin")
+    writer = token(client, "writer")
+    viewer = token(client, "viewer")
+    outsider = token(client, "outsider")
+    _, dataset_id, _ = make_dataset(client, w1, admin)
+    _, foreign_id, _ = make_dataset(client, w2, outsider)
+    a, b = f"/v1/workspaces/{w1}", f"/v1/workspaces/{w2}"
+    file_data = (EXAMPLES / "inventory-baseline.csv").read_bytes()
+    body = {
+        "filename": "inventory.csv",
+        "file_base64": base64.b64encode(file_data).decode(),
+    }
+    path = f"{a}/datasets/{dataset_id}/preview"
+    baseline = call(client, "GET", a + "/overview", viewer)
+    assert baseline == {
+        "suppliers": 1,
+        "datasets": 1,
+        "snapshots": 0,
+        "submissions": 0,
+        "submission_counts": {},
+        "recent": [],
+    }
+    result = call(client, "POST", path, writer, body)
+    assert result["headers"] == ["SKU", "Unit price", "Stock", "Updated", "Note"]
+    assert result["rows"] == 3 and result["format"] == "csv"
+    assert "data" not in result
+    call(client, "POST", path, viewer, body, 403)
+    call(client, "POST", path, outsider, body, 404)
+    call(client, "POST", f"{a}/datasets/{foreign_id}/preview", admin, body, 404)
+    call(client, "POST", f"{b}/datasets/{foreign_id}/preview", writer, body, 403)
+    call(client, "GET", a + "/overview", outsider, status=404)
+    call(client, "POST", path, writer, {**body, "sheet": "not-csv"}, 422)
+    workbook = openpyxl.Workbook()
+    first = workbook.active
+    first.title = "Inventory"
+    first.append(["SKU", "Stock"])
+    first.append(["001", 2])
+    second = workbook.create_sheet("Other")
+    second.append(["Code"])
+    second.append(["002"])
+    stream = io.BytesIO()
+    workbook.save(stream)
+    workbook.close()
+    xlsx = {
+        "filename": "workbook.xlsx",
+        "file_base64": base64.b64encode(stream.getvalue()).decode(),
+    }
+    sheets = call(client, "POST", path, writer, xlsx)
+    assert sheets["sheets"] == ["Inventory", "Other"] and sheets["rows"] is None
+    selected = call(client, "POST", path, writer, {**xlsx, "sheet": "Other"})
+    assert selected["headers"] == ["Code"] and selected["rows"] == 1
+    call(client, "POST", path, writer, {**xlsx, "sheet": "Missing"}, 404)
+    call(client, "POST", path, writer, {"filename": "bad.xlsx", "file_base64": "YWJj"}, 422)
+    assert call(client, "GET", a + "/overview", viewer) == baseline
+    with engine.begin() as conn:
+        assert conn.execute(text("SELECT count(*) FROM ingestion_batches")).scalar_one() == 0
+    call(
+        client,
+        "POST",
+        f"{a}/datasets/{dataset_id}/submissions",
+        writer,
+        {**body, "mapping": MAPPING, "feed_mode": "full"},
+        201,
+    )
+    local = call(client, "GET", a + "/overview", viewer)
+    assert local["submission_counts"] == {"received": 1} and local["submissions"] == 1
+    assert local["recent"][0]["dataset_id"] == dataset_id
+    assert "dataset_name" in local["recent"][0] and "storage_key" not in local["recent"][0]
+    assert call(client, "GET", b + "/overview", outsider)["submissions"] == 0

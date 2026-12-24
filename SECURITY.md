@@ -1,6 +1,6 @@
 # Security scope
 
-DataGuard Phase 6 is a local-development platform with authenticated REST
+DataGuard Phase 7 is a local-development platform with authenticated REST
 operations. Do not expose this stack to the public internet or use real customer
 data yet. Report vulnerabilities privately to the repository owner; never include
 credentials or customer data in public issues.
@@ -23,6 +23,7 @@ credentials or customer data in public issues.
   Private responses use no-store; validation errors do not echo supplied inputs.
   Reports omit row values unless requested by an authorized member. Record-key
   hashes are not anonymization.
+- The dashboard keeps bearer tokens only in React memory; reloading signs out locally. Requests use a same-origin proxy and private responses are not cached. Workspace switches tear down previous views and cancel stale client requests. The API is the permission authority; hiding controls is not authorization.
 - The database enforces same-dataset relationships, contract immutability,
   review rules, snapshot consistency and forward-only heads. Database owners,
   local CLI callers and storage administrators are trusted: no RLS or

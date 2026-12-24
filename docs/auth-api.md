@@ -73,6 +73,8 @@ except login and the health endpoints outside `/v1`.
 | POST | /auth/password | old_password, new_password |
 | GET | /workspaces | My memberships |
 | GET | /workspaces/W | Workspace details and current role |
+| GET | /workspaces/W/overview | Exact workspace totals and ten recent submissions |
+| POST | /workspaces/W/datasets/D/preview | Writer-only bounded file inspection (filename, file_base64, optional sheet); no staging |
 | GET | /workspaces/W/members | Membership list |
 | PUT / DELETE | /workspaces/W/members/ACCOUNT | Grant role / remove |
 | GET / POST | /workspaces/W/suppliers | List / create with name |

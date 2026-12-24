@@ -10,7 +10,7 @@ from uuid import UUID, uuid4
 
 from fastapi import APIRouter, Query, Response
 from pydantic import BaseModel, ConfigDict, Field, SecretStr
-from sqlalchemy import Connection, Engine, select
+from sqlalchemy import Connection, Engine, func, select
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.sql import Select
 
@@ -36,7 +36,7 @@ from dataguard.comparison.service import comparison_report, create_comparison
 from dataguard.config import Settings
 from dataguard.http.guard import LoginGate
 from dataguard.http.scope import Token, authorized
-from dataguard.ingestion.parsers import read_bounded
+from dataguard.ingestion.parsers import parse_file, read_bounded, xlsx_sheet_names
 from dataguard.ingestion.service import ingest_bytes, report
 from dataguard.ingestion.types import (
     MAX_FILE_BYTES,
@@ -52,6 +52,7 @@ from dataguard.models import (
     ComparisonRun,
     ContractVersion,
     Dataset,
+    Snapshot,
     Submission,
     Supplier,
     ValidationRun,
@@ -98,11 +99,18 @@ class DatasetInput(SupplierInput):
     slug: str = Field(pattern=r"^[a-z0-9][a-z0-9_-]{0,99}$")
 
 
-class Upload(Payload):
+class FileInput(Payload):
     filename: str = Field(min_length=1, max_length=255)
+    file_base64: str = Field(min_length=1, max_length=4 * ((MAX_FILE_BYTES + 2) // 3))
+
+
+class Preview(FileInput):
+    sheet: str | None = Field(default=None, min_length=1, max_length=31)
+
+
+class Upload(FileInput):
     feed_mode: FeedMode
     mapping: MappingSpec
-    file_base64: str = Field(min_length=1, max_length=4 * ((MAX_FILE_BYTES + 2) // 3))
 
 
 class Validate(Payload):
@@ -156,9 +164,7 @@ def submission_columns() -> Select[Any]:
     )
 
 
-def decode_upload(body: Upload) -> bytes:
-    if len(body.mapping.model_dump_json().encode()) > MAX_MAPPING_BYTES:
-        raise AccessError(413, "mapping_too_large", "Mapping exceeds size limit")
+def decode_upload(body: FileInput) -> bytes:
     safe_name(body.filename, maximum=255)
     if (
         "/" in body.filename
@@ -248,6 +254,61 @@ def router(engine: Engine, settings: Settings) -> APIRouter:
                 .one()
             )
             return dict(item)
+
+    @api.get(scoped + "/overview", tags=["dashboard"])
+    def overview(workspace_id: UUID, token: Token) -> dict[str, Any]:
+        with authorized(engine, token, workspace_id, "read") as access:
+            conn = access.conn
+            totals = (
+                conn.execute(
+                    select(
+                        select(func.count())
+                        .select_from(Supplier)
+                        .where(Supplier.workspace_id == workspace_id)
+                        .scalar_subquery()
+                        .label("suppliers"),
+                        select(func.count())
+                        .select_from(Dataset)
+                        .where(Dataset.id.in_(access.datasets))
+                        .scalar_subquery()
+                        .label("datasets"),
+                        select(func.count())
+                        .select_from(Snapshot)
+                        .where(Snapshot.dataset_id.in_(access.datasets))
+                        .scalar_subquery()
+                        .label("snapshots"),
+                    )
+                )
+                .mappings()
+                .one()
+            )
+            counts = dict(
+                conn.execute(
+                    select(Submission.status, func.count())
+                    .where(Submission.dataset_id.in_(access.datasets))
+                    .group_by(Submission.status)
+                )
+                .tuples()
+                .all()
+            )
+            recent = (
+                conn.execute(
+                    submission_columns()
+                    .add_columns(Dataset.name.label("dataset_name"))
+                    .join(Dataset, Dataset.id == Submission.dataset_id)
+                    .where(Submission.dataset_id.in_(access.datasets))
+                    .order_by(Submission.created_at.desc(), Submission.id.desc())
+                    .limit(10)
+                )
+                .mappings()
+                .all()
+            )
+            return {
+                **dict(totals),
+                "submission_counts": counts,
+                "submissions": sum(counts.values()),
+                "recent": [dict(row) for row in recent],
+            }
 
     @api.get(scoped + "/members", tags=["members"])
     def list_members(
@@ -459,10 +520,44 @@ def router(engine: Engine, settings: Settings) -> APIRouter:
             )
             return page(access.conn, query, limit, offset)
 
+    @api.post(scoped + "/datasets/{dataset_id}/preview", tags=["submissions"])
+    def preview(
+        workspace_id: UUID, dataset_id: UUID, body: Preview, token: Token
+    ) -> dict[str, Any]:
+        # Read-only inspection: no staging, original storage, or audit mutation.
+        with authorized(engine, token, workspace_id, "write") as access:
+            access.require("dataset", dataset_id)
+            data = decode_upload(body)
+            suffix = Path(body.filename).suffix.lower()
+            sheets = xlsx_sheet_names(data) if suffix == ".xlsx" else []
+            if suffix == ".xlsx" and body.sheet is None and len(sheets) > 1:
+                return {
+                    "format": "xlsx",
+                    "sheets": sheets,
+                    "sheet": None,
+                    "headers": [],
+                    "rows": None,
+                    "blank_rows": None,
+                }
+            selected = (
+                body.sheet if body.sheet is not None else (sheets[0] if len(sheets) == 1 else None)
+            )
+            table = parse_file(data, suffix, selected)
+            return {
+                "format": table.format,
+                "sheets": sheets,
+                "sheet": table.sheet,
+                "headers": list(table.headers),
+                "rows": len(table.rows),
+                "blank_rows": table.blank_rows,
+            }
+
     @api.post(scoped + "/datasets/{dataset_id}/submissions", status_code=201, tags=["submissions"])
     def upload(workspace_id: UUID, dataset_id: UUID, body: Upload, token: Token) -> dict[str, Any]:
         with authorized(engine, token, workspace_id, "write") as access:
             access.require("dataset", dataset_id)
+            if len(body.mapping.model_dump_json().encode()) > MAX_MAPPING_BYTES:
+                raise AccessError(413, "mapping_too_large", "Mapping exceeds size limit")
             ident = ingest_bytes(
                 access.conn,
                 dataset_id=dataset_id,

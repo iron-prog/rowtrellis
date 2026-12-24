@@ -76,7 +76,7 @@ jobs:
 
   compose-smoke:
     runs-on: ubuntu-latest
-    timeout-minutes: 20
+    timeout-minutes: 30
     env:
       POSTGRES_PASSWORD: ci-local-only
     steps:
@@ -144,6 +144,12 @@ jobs:
         run: ./scripts/demo-approval.sh /tmp/dataguard-approval-smoke
       - name: Verify authenticated REST workflow through nginx
         run: python3 scripts/demo-api.py
+      - name: Verify interactive dashboard through nginx in Chromium
+        run: |
+          python3 -m venv /tmp/dataguard-browser-qa
+          /tmp/dataguard-browser-qa/bin/python -m pip install playwright==1.62.0
+          /tmp/dataguard-browser-qa/bin/python -m playwright install --with-deps chromium
+          /tmp/dataguard-browser-qa/bin/python scripts/demo-dashboard.py
       - name: Verify restart and persistent database schema
         run: |
           set -euo pipefail

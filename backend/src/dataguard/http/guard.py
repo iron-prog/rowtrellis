@@ -50,7 +50,7 @@ class RequestGuard:
             return
         path = scope["path"]
         limit = AUTH_LIMIT if path.startswith("/v1/auth/") else DEFAULT_LIMIT
-        if scope["method"] == "POST" and path.endswith("/submissions"):
+        if scope["method"] == "POST" and path.endswith(("/submissions", "/preview")):
             limit = UPLOAD_LIMIT
         headers = scope.get("headers", [])
         lengths = [value for key, value in headers if key == b"content-length"]

@@ -93,12 +93,22 @@ def main():
     contract = request("POST", f"{prefix}/datasets/{dataset}/contracts", tokens["admin"],
                        json.loads((EXAMPLES / "inventory-contract.json").read_text()))["contract_id"]
     mapping = json.loads((EXAMPLES / "inventory-mapping.json").read_text())
+    empty = request("GET", prefix + "/overview", tokens["viewer"])
+    assert empty["suppliers"] == empty["datasets"] == 1
+    assert empty["submissions"] == empty["snapshots"] == 0
+    request("GET", prefix + "/overview", tokens["outsider"], status=404)
     for version, (file, mode) in enumerate(
         (("inventory-baseline.csv", "full"), ("inventory-next-delta.csv", "delta")), 1
     ):
+        source = {"filename": file, "file_base64": base64.b64encode((EXAMPLES / file).read_bytes()).decode()}
+        preview = request("POST", f"{prefix}/datasets/{dataset}/preview", tokens["contributor"], source)
+        assert preview["headers"] == ["SKU", "Unit price", "Stock", "Updated", "Note"]
+        assert preview["rows"] == (3 if version == 1 else 2)
+        request("POST", f"{prefix}/datasets/{dataset}/preview", tokens["viewer"], source, 403)
+        before = request("GET", prefix + "/overview", tokens["viewer"])
+        assert before["submissions"] == before["snapshots"] == version - 1
         submission = request("POST", f"{prefix}/datasets/{dataset}/submissions", tokens["contributor"], {
-            "filename": file, "feed_mode": mode, "mapping": mapping,
-            "file_base64": base64.b64encode((EXAMPLES / file).read_bytes()).decode()
+            **source, "feed_mode": mode, "mapping": mapping
         }, 201)["submission_id"]
         validation = request("POST", f"{prefix}/submissions/{submission}/validations",
                              tokens["contributor"], {"contract_id": contract}, 201)
@@ -116,6 +126,10 @@ def main():
         assert decision["actor"] == f"user:{ids['reviewer']}"
         head = request("GET", f"{prefix}/datasets/{dataset}/head", tokens["viewer"])
         assert head["snapshot_id"] == decision["snapshot_id"]
+        overview = request("GET", prefix + "/overview", tokens["viewer"])
+        assert overview["submissions"] == overview["snapshots"] == version
+        assert overview["submission_counts"] == {"accepted": version}
+        assert overview["recent"][0]["submission_id"] == submission
     request("GET", f"{prefix}/datasets/{dataset}/head", tokens["outsider"], status=404)
     request("DELETE", f"{prefix}/members/{ids['contributor']}", tokens["admin"], status=204)
     request("GET", prefix, tokens["contributor"], status=404)
@@ -127,7 +141,7 @@ def main():
         "head_snapshot_id": head["snapshot_id"], "snapshot_version": 2,
         "checked": ["401 unauthenticated", "403 role denial", "404 tenant isolation",
                     "authenticated approval", "full and delta history", "membership removal",
-                    "session revocation"]
+                    "session revocation", "read-only file preview", "workspace overview counts"]
     }, indent=2))
 
 

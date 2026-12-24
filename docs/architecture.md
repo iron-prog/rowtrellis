@@ -42,7 +42,7 @@ The schema is **not** an authorization system and does not independently make al
 | /health/live | GET | 200 when the API process responds; no DB call |
 | /health/ready | GET | 200 only when the expected migration revision is present; 503 otherwise |
 
-The frontend uses only the readiness endpoint today; authenticated REST clients use /v1 (or /api/v1 through the proxy). See [API and roles](auth-api.md).
+The Phase 7 React frontend consumes the authenticated REST API through the same-origin /api/v1 proxy. Its two additional endpoints return workspace overview counts and a bounded, read-only file preview. The database revision is unchanged. See [API and roles](auth-api.md) and [dashboard architecture](dashboard.md).
 
 ## Phase 2 ingestion pipeline
 
