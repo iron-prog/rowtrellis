@@ -5,11 +5,12 @@ import json
 import re
 from datetime import date
 from decimal import Decimal
-from typing import Annotated, Any, Literal, Self
+from typing import Annotated, Literal, Self
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
 from dataguard.ingestion.types import MAX_CELL_CHARS, MAX_MAPPING_BYTES, Kind
+from dataguard.strict_json import loads_strict
 
 ENGINE_VERSION = "1.0.0"
 MAX_CONTRACT_BYTES = MAX_MAPPING_BYTES
@@ -192,19 +193,8 @@ def contract_digest(contract: Contract) -> str:
     return hashlib.sha256(payload.encode()).hexdigest()
 
 
-def _unique_object(pairs: list[tuple[str, Any]]) -> dict[str, Any]:
-    result: dict[str, Any] = {}
-    for key, value in pairs:
-        if key in result:
-            raise ValueError("Duplicate JSON object key")
-        result[key] = value
-    return result
-
-
 def parse_contract(data: bytes) -> Contract:
     """Reject ambiguous JSON before schema validation."""
     if len(data) > MAX_CONTRACT_BYTES:
         raise ValueError("Contract exceeds size limit")
-    return Contract.model_validate(
-        json.loads(data.decode("utf-8"), object_pairs_hook=_unique_object)
-    )
+    return Contract.model_validate(loads_strict(data))

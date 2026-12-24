@@ -42,7 +42,7 @@ tls() { curl --cacert "$secret_dir/tls-cert.pem" --silent --show-error --max-tim
 ready() {
     for i in $(seq 1 60); do
         if tls --fail "$base/api/health/processing" > "$qa/ready.json"; then
-            python3 -c 'import json,sys; assert json.load(open(sys.argv[1]))["version"] == "0.10.0"' "$qa/ready.json"
+            python3 -c 'import json,sys; assert json.load(open(sys.argv[1]))["version"] == "0.10.1"' "$qa/ready.json"
             return 0
         fi
         sleep 2

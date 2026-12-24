@@ -1,6 +1,46 @@
-# DataGuard — Phase 10
+# DataGuard
 
-DataGuard is a working name for a self-hosted supplier data validation and approval platform. The current local-development release supports CSV/XLSX ingestion, immutable contracts, business validation, historical comparison, explicit approval and immutable accepted snapshot history. Its foundation includes a versioned PostgreSQL schema, authenticated FastAPI REST API, interactive React customer dashboard, durable PostgreSQL processing queue, workers and recurring schedules, locked dependencies, Docker Compose and CI. Phase 9 adds an independent single-host production deployment candidate with TLS, restricted database roles, protected monitoring and a verified backup/restore design. Phase 10 adds invitation-based customer enrollment, guided dataset setup and a pilot launch runbook. Public deployment and independent security review remain release gates.
+**Catch supplier data problems before they become business data problems.**
+
+DataGuard is a self-hosted supplier spreadsheet quality and approval platform.
+It gives inventory and operations teams a controlled way to validate incoming
+CSV/XLSX files, see changes against the last accepted dataset, resolve issues,
+and publish a verified version for downstream use.
+
+**Current version:** 0.10.1 — pilot release candidate. Not a hosted service or a
+claim of independently audited production readiness. DataGuard remains a working
+name pending availability checks.
+
+## What you can do
+
+- Define versioned data contracts and map supplier columns into typed fields.
+- Validate a full or delta feed, detect added, modified and removed records,
+  and review warnings and blocking failures.
+- Approve an explicit comparison, preserve immutable accepted history and
+  export approved rows as exact JSON or spreadsheet-oriented CSV.
+- Invite teammates with scoped permissions, monitor durable jobs and schedules,
+  and inspect decisions and audit history.
+
+## Architecture
+
+```mermaid
+flowchart LR
+  A[Supplier CSV / XLSX] --> B[React dashboard]
+  B --> C[FastAPI scoped REST API]
+  C --> D[(PostgreSQL)]
+  C --> E[Durable job queue]
+  E --> F[Worker: normalize, validate, compare]
+  F --> D
+  F --> G[(Content-addressed original files)]
+  D --> H[Explicit approval and immutable snapshot]
+  H --> I[JSON / CSV export]
+  J[Scheduler] --> E
+```
+
+**Stack:** Python, FastAPI, PostgreSQL, SQLAlchemy, Alembic, React, TypeScript,
+Docker Compose, nginx, Prometheus and GitHub Actions. See
+[architecture](docs/architecture.md), [release gates](docs/release-readiness.md)
+and [verification](docs/verification.md).
 
 ## Start with Docker
 

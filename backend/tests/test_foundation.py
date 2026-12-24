@@ -13,7 +13,7 @@ from dataguard.models import Base
 
 
 def test_version():
-    assert __version__ == "0.10.0"
+    assert __version__ == "0.10.1"
     assert SCHEMA_REVISION == "20261224_0008"
 
 

@@ -6,7 +6,7 @@ from uuid import UUID
 
 from sqlalchemy import Connection, func, select
 
-from dataguard.comparison.engine import state_digest
+from dataguard.comparison.engine import Record, state_digest
 from dataguard.comparison.service import stored_contract, stored_index
 from dataguard.ingestion.types import IngestionError
 from dataguard.models import (
@@ -20,6 +20,7 @@ from dataguard.models import (
     Submission,
     ValidationRun,
 )
+from dataguard.validation.contract import Contract, contract_digest
 
 
 def _page(limit: int, offset: int = 0, *, maximum: int = 100) -> None:
@@ -134,21 +135,9 @@ def snapshot_history(
     }
 
 
-def snapshot_report(
-    conn: Connection,
-    snapshot_id: UUID,
-    *,
-    include_values: bool = False,
-    limit: int = 100,
-    after_key: str | None = None,
-) -> dict[str, Any]:
-    _page(limit, maximum=1000)
-    if after_key is not None and (
-        not include_values or re.fullmatch(r"[0-9a-f]{64}", after_key) is None
-    ):
-        raise IngestionError(
-            "invalid_cursor", "Row cursor must be a SHA-256 key with explicit value retrieval"
-        )
+def verified_snapshot(
+    conn: Connection, snapshot_id: UUID, *, require_values: bool = False
+) -> tuple[Any, Contract | None, dict[str, Record]]:
     row = (
         conn.execute(
             select(
@@ -174,12 +163,19 @@ def snapshot_report(
     if row is None:
         raise IngestionError("unknown_snapshot", "Snapshot does not exist")
     legacy = row["comparison_id"] is None
-    if legacy and include_values:
+    if legacy and require_values:
         raise IngestionError("legacy_snapshot", "Legacy snapshot has no verified materialization")
+    contract = None
+    records: dict[str, Record] = {}
     if not legacy:
         # Detect corruption even when retrieving metadata alone. Digest excludes
         # coordinates; database constraints protect Phase 5 row origins.
-        records = stored_index(conn, stored_contract(row["rules"]), snapshot_id, preview=False)
+        contract = stored_contract(row["rules"])
+        if contract_digest(contract) != row["contract_sha256"]:
+            raise IngestionError(
+                "invalid_snapshot", "Snapshot contract differs from approved evidence"
+            )
+        records = stored_index(conn, contract, snapshot_id, preview=False)
         if (
             len(records) != row["projected_count"]
             or state_digest(records) != row["projected_sha256"]
@@ -187,6 +183,26 @@ def snapshot_report(
             raise IngestionError(
                 "invalid_snapshot", "Snapshot differs from its approved materialization"
             )
+    return row, contract, records
+
+
+def snapshot_report(
+    conn: Connection,
+    snapshot_id: UUID,
+    *,
+    include_values: bool = False,
+    limit: int = 100,
+    after_key: str | None = None,
+) -> dict[str, Any]:
+    _page(limit, maximum=1000)
+    if after_key is not None and (
+        not include_values or re.fullmatch(r"[0-9a-f]{64}", after_key) is None
+    ):
+        raise IngestionError(
+            "invalid_cursor", "Row cursor must be a SHA-256 key with explicit value retrieval"
+        )
+    row, _, _ = verified_snapshot(conn, snapshot_id, require_values=include_values)
+    legacy = row["comparison_id"] is None
     count = (
         conn.scalar(
             select(func.count())

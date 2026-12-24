@@ -1,6 +1,6 @@
 # DataGuard pilot launch playbook
 
-DataGuard 0.10.0 is a self-hosted pilot release candidate, not a claim of
+DataGuard 0.10.1 is a self-hosted pilot release candidate, not a claim of
 enterprise certification, commercial traction or public availability. Product
 positioning: help teams that receive recurring spreadsheet feeds catch invalid
 data and unexpected changes before those files become an approved baseline.

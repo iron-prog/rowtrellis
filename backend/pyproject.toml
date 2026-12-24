@@ -1,6 +1,6 @@
 [project]
 name = "dataguard-foundation"
-version = "0.10.0"
+version = "0.10.1"
 description = "Self-hosted supplier data quality platform — Phase 10 customer onboarding and pilot launch"
 readme = "README.md"
 requires-python = ">=3.12,<3.14"

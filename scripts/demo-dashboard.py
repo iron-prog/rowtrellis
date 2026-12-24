@@ -409,6 +409,15 @@ def main():
         ).first.click()
         page.get_by_label("Show accepted row values").check()
         expect(page.get_by_role("table", name="Accepted records")).to_be_visible()
+        with page.expect_download() as event:
+            click("Download exact JSON")
+        downloaded = json.loads(event.value.path().read_bytes())
+        assert downloaded["version"] == 3
+        assert downloaded["row_count"] == len(downloaded["records"])
+        with page.expect_download() as event:
+            click("Download CSV")
+        with event.value.path().open(newline="") as source:
+            assert len(list(csv.reader(source))) == downloaded["row_count"] + 1
         nav("Audit log")
         expect(page.get_by_role("table", name="Audit events")).to_be_visible()
         logout()
@@ -478,7 +487,7 @@ def main():
                     "reviewer approval",
                     "warning acknowledgement",
                     "blocked rejection",
-                    "snapshot rows",
+                    "snapshot rows and downloads",
                     "audit",
                     "viewer read-only",
                     "durable background job history",

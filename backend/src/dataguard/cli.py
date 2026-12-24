@@ -33,6 +33,8 @@ from dataguard.ingestion.parsers import read_bounded
 from dataguard.ingestion.service import ingest, init_dataset, report
 from dataguard.ingestion.types import MAX_MAPPING_BYTES, FeedMode, IngestionError, MappingSpec
 from dataguard.onboarding.invitations import provision_customer, reissue_initial, revoke_invitation
+from dataguard.operations.quota import workspace_for, workspace_write
+from dataguard.strict_json import loads_strict
 from dataguard.validation.contract import MAX_CONTRACT_BYTES, parse_contract
 from dataguard.validation.service import publish_contract, validate_submission, validation_report
 
@@ -201,22 +203,26 @@ def main(argv: list[str] | None = None) -> int:
                     result = {"dataset_id": str(dataset_id)}
                 elif args.command == "ingest":
                     try:
-                        mapping = MappingSpec.model_validate_json(
-                            read_bounded(args.mapping, MAX_MAPPING_BYTES)
+                        mapping = MappingSpec.model_validate(
+                            loads_strict(read_bounded(args.mapping, MAX_MAPPING_BYTES))
                         )
-                    except ValidationError:
+                    except (ValueError, RecursionError):
                         raise IngestionError(
                             "invalid_mapping", "Mapping must follow the documented schema"
                         ) from None
-                    submission_id = ingest(
-                        conn,
-                        dataset_id=args.dataset_id,
-                        path=args.file,
-                        mapping=mapping,
-                        feed_mode=cast(FeedMode, args.feed_mode),
-                        storage_root=settings.storage_dir,
-                    )
-                    result = report(conn, submission_id)
+                    with workspace_write(
+                        conn, workspace_for(conn, "dataset", args.dataset_id), settings
+                    ) as before:
+                        submission_id = ingest(
+                            conn,
+                            dataset_id=args.dataset_id,
+                            path=args.file,
+                            mapping=mapping,
+                            feed_mode=cast(FeedMode, args.feed_mode),
+                            storage_root=settings.storage_dir,
+                            quota_before=before,
+                        )
+                        result = report(conn, submission_id)
                 elif args.command == "report":
                     result = report(conn, args.submission_id, include_values=args.include_values)
                 elif args.command == "publish-contract":
@@ -226,35 +232,47 @@ def main(argv: list[str] | None = None) -> int:
                         raise IngestionError(
                             "invalid_contract", "Contract must follow the documented schema"
                         ) from None
-                    result = publish_contract(conn, args.dataset_id, contract)
+                    with workspace_write(
+                        conn, workspace_for(conn, "dataset", args.dataset_id), settings
+                    ):
+                        result = publish_contract(conn, args.dataset_id, contract)
                 elif args.command == "validate":
-                    run_id = validate_submission(conn, args.submission_id, args.contract_id)
-                    result = validation_report(conn, run_id)
+                    with workspace_write(
+                        conn, workspace_for(conn, "submission", args.submission_id), settings
+                    ):
+                        run_id = validate_submission(conn, args.submission_id, args.contract_id)
+                        result = validation_report(conn, run_id)
                 elif args.command == "validation-report":
                     result = validation_report(conn, args.run_id)
                 elif args.command == "compare":
-                    comparison_id = create_comparison(
-                        conn,
-                        args.run_id,
-                        snapshot_id=args.snapshot_id,
-                        reference_id=args.reference_id,
-                    )
-                    result = comparison_report(
-                        conn, comparison_id, include_values=args.include_values
-                    )
+                    with workspace_write(
+                        conn, workspace_for(conn, "validation", args.run_id), settings
+                    ):
+                        comparison_id = create_comparison(
+                            conn,
+                            args.run_id,
+                            snapshot_id=args.snapshot_id,
+                            reference_id=args.reference_id,
+                        )
+                        result = comparison_report(
+                            conn, comparison_id, include_values=args.include_values
+                        )
                 elif args.command == "comparison-report":
                     result = comparison_report(
                         conn, args.comparison_id, include_values=args.include_values
                     )
                 elif args.command == "approve":
-                    result = decide(
-                        conn,
-                        decision="approved",
-                        actor=args.actor,
-                        note=args.note,
-                        comparison_id=args.comparison_id,
-                        acknowledge_warnings=args.acknowledge_warnings,
-                    )
+                    with workspace_write(
+                        conn, workspace_for(conn, "comparison", args.comparison_id), settings
+                    ):
+                        result = decide(
+                            conn,
+                            decision="approved",
+                            actor=args.actor,
+                            note=args.note,
+                            comparison_id=args.comparison_id,
+                            acknowledge_warnings=args.acknowledge_warnings,
+                        )
                 elif args.command == "reject":
                     result = decide(
                         conn,

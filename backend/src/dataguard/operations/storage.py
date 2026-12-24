@@ -3,6 +3,7 @@
 import argparse
 import hashlib
 import io
+import json
 import os
 import re
 import sys
@@ -131,9 +132,61 @@ def restore_originals(root: Path, expected: References, stream: BinaryIO) -> Non
         sync_directory(root)
 
 
+def reconcile_originals(root: Path, expected: References, *, prune: bool = False) -> dict[str, int]:
+    """Maintenance only; caller must quiesce ALL writers and hold a verified backup."""
+    if not storage_ready(root):
+        raise ValueError("Original volume unavailable")
+    check_originals(root, expected)
+    tree = root / "sha256"
+    if not tree.exists():
+        if tree.is_symlink():
+            raise ValueError("Unsafe original directory")
+        return {"referenced": len(expected), "orphans": 0, "orphan_bytes": 0, "deleted": 0}
+    if tree.is_symlink() or not tree.is_dir():
+        raise ValueError("Unsafe original directory")
+    candidates = []
+    skipped = 0
+    size = 0
+    # Validate the entire candidate set before unlinking any file. Never
+    # follow links or remove temp/unknown files.
+    for directory in tree.iterdir():
+        if directory.is_symlink() or not directory.is_dir():
+            raise ValueError("Unsafe original directory")
+        if not re.fullmatch(r"[0-9a-f]{2}", directory.name):
+            skipped += 1
+            continue
+        for path in directory.iterdir():
+            if path.is_symlink() or not path.is_file():
+                raise ValueError("Unsafe original file")
+            key = path.relative_to(root).as_posix()
+            if not KEY.fullmatch(key):
+                skipped += 1
+                continue
+            if key in expected:
+                continue
+            length = path.stat().st_size
+            verified_bytes(root, key, directory.name + path.name, length)
+            candidates.append(path)
+            size += length
+    if prune:
+        for path in candidates:
+            path.unlink()
+        for directory in {path.parent for path in candidates}:
+            sync_directory(directory)
+    return {
+        "referenced": len(expected),
+        "orphans": len(candidates),
+        "orphan_bytes": size,
+        "deleted": len(candidates) if prune else 0,
+        "skipped": skipped,
+    }
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("operation", choices=["check", "empty", "export", "restore"])
+    parser.add_argument(
+        "operation", choices=["check", "empty", "export", "restore", "orphans", "prune-orphans"]
+    )
     args = parser.parse_args()
     try:
         settings = Settings()
@@ -150,6 +203,14 @@ def main() -> None:
                 check_originals(settings.storage_dir, expected)
             elif args.operation == "export":
                 export_originals(settings.storage_dir, expected, sys.stdout.buffer)
+            elif args.operation in ("orphans", "prune-orphans"):
+                print(
+                    json.dumps(
+                        reconcile_originals(
+                            settings.storage_dir, expected, prune=args.operation == "prune-orphans"
+                        )
+                    )
+                )
             else:
                 restore_originals(settings.storage_dir, expected, sys.stdin.buffer)
         finally:

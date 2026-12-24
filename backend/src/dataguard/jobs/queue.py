@@ -187,6 +187,15 @@ def enqueue(
     ).one()
     if total >= settings.job_max_pending_global or local >= settings.job_max_pending_workspace:
         raise AccessError(429, "queue_capacity", "Processing queue is at capacity; retry later")
+    lifetime = conn.scalar(
+        select(func.count())
+        .select_from(ProcessingJob)
+        .where(ProcessingJob.workspace_id == workspace)
+    )
+    if lifetime is not None and lifetime >= settings.workspace_max_jobs:
+        raise AccessError(
+            429, "queue_capacity", "Workspace job history limit reached; contact the operator"
+        )
     ident = uuid4()
     conn.execute(
         insert(ProcessingJob).values(

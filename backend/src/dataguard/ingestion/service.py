@@ -21,6 +21,7 @@ from dataguard.models import (
     Supplier,
     Workspace,
 )
+from dataguard.operations.quota import reserve_ingestion
 
 
 def init_dataset(
@@ -86,11 +87,13 @@ def ingest(
     feed_mode: FeedMode,
     storage_root: Path,
     actor: str = "local-cli",
+    quota_before: dict[str, dict[str, int]] | None = None,
 ) -> UUID:
     workspace = _workspace(conn, dataset_id, feed_mode)
-    return _persist(
-        conn, dataset_id, workspace, prepare_file(path, mapping), feed_mode, storage_root, actor
-    )
+    prepared = prepare_file(path, mapping)
+    if quota_before is not None:
+        reserve_ingestion(quota_before, len(prepared.data), len(prepared.rows))
+    return _persist(conn, dataset_id, workspace, prepared, feed_mode, storage_root, actor)
 
 
 def ingest_bytes(
@@ -103,17 +106,13 @@ def ingest_bytes(
     feed_mode: FeedMode,
     storage_root: Path,
     actor: str,
+    quota_before: dict[str, dict[str, int]] | None = None,
 ) -> UUID:
     workspace = _workspace(conn, dataset_id, feed_mode)
-    return _persist(
-        conn,
-        dataset_id,
-        workspace,
-        prepare_bytes(filename, data, mapping),
-        feed_mode,
-        storage_root,
-        actor,
-    )
+    prepared = prepare_bytes(filename, data, mapping)
+    if quota_before is not None:
+        reserve_ingestion(quota_before, len(prepared.data), len(prepared.rows))
+    return _persist(conn, dataset_id, workspace, prepared, feed_mode, storage_root, actor)
 
 
 def _workspace(conn: Connection, dataset_id: UUID, feed_mode: FeedMode) -> UUID:

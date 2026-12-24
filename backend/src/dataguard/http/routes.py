@@ -4,7 +4,7 @@ import base64
 import binascii
 import hashlib
 from pathlib import Path
-from typing import Annotated, Any
+from typing import Annotated, Any, Literal
 from urllib.parse import quote
 from uuid import UUID, uuid4
 
@@ -14,6 +14,7 @@ from sqlalchemy import Connection, Engine, func, select
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.sql import Select
 
+from dataguard.approval.export import snapshot_export
 from dataguard.approval.history import (
     current_snapshot,
     review_queue,
@@ -71,6 +72,7 @@ from dataguard.onboarding.invitations import (
     revoke_invitation,
 )
 from dataguard.onboarding.setup import Template, progress, setup_dataset
+from dataguard.operations.quota import reserve_source, usage
 from dataguard.validation.contract import MAX_CONTRACT_BYTES, Contract
 from dataguard.validation.service import (
     audit,
@@ -214,6 +216,11 @@ def decode_upload(body: FileInput) -> bytes:
     return decoded
 
 
+def require_async_in_production(settings: Settings) -> None:
+    if settings.mode == "production":
+        raise AccessError(409, "async_required", "Use the durable jobs endpoint for this action")
+
+
 def router(engine: Engine, settings: Settings) -> APIRouter:
     api = APIRouter(prefix="/v1")
     scoped = "/workspaces/{workspace_id}"
@@ -293,6 +300,11 @@ def router(engine: Engine, settings: Settings) -> APIRouter:
             )
             return dict(item)
 
+    @api.get(scoped + "/usage", tags=["workspaces"])
+    def workspace_usage(workspace_id: UUID, token: Token) -> dict[str, Any]:
+        with authorized(engine, token, workspace_id, "read") as access:
+            return usage(access.conn, workspace_id, settings)
+
     @api.get(scoped + "/onboarding", tags=["onboarding"])
     def onboarding(
         workspace_id: UUID, token: Token, dataset_id: UUID | None = None
@@ -302,7 +314,9 @@ def router(engine: Engine, settings: Settings) -> APIRouter:
 
     @api.post(scoped + "/onboarding/datasets", status_code=201, tags=["onboarding"])
     def guided_dataset(workspace_id: UUID, body: SetupInput, token: Token) -> dict[str, Any]:
-        with authorized(engine, token, workspace_id, "manage", membership_change=True) as access:
+        with authorized(
+            engine, token, workspace_id, "manage", membership_change=True, quota=settings
+        ) as access:
             return setup_dataset(access, body.supplier_name, body.name, body.slug, body.template)
 
     @api.get(scoped + "/invitations", tags=["onboarding"])
@@ -434,7 +448,7 @@ def router(engine: Engine, settings: Settings) -> APIRouter:
 
     @api.post(scoped + "/suppliers", status_code=201, tags=["suppliers"])
     def add_supplier(workspace_id: UUID, body: SupplierInput, token: Token) -> dict[str, Any]:
-        with authorized(engine, token, workspace_id, "manage") as access:
+        with authorized(engine, token, workspace_id, "manage", quota=settings) as access:
             ident = uuid4()
             name = safe_name(body.name)
             created = access.conn.execute(
@@ -496,7 +510,7 @@ def router(engine: Engine, settings: Settings) -> APIRouter:
 
     @api.post(scoped + "/datasets", status_code=201, tags=["datasets"])
     def add_dataset(workspace_id: UUID, body: DatasetInput, token: Token) -> dict[str, Any]:
-        with authorized(engine, token, workspace_id, "manage") as access:
+        with authorized(engine, token, workspace_id, "manage", quota=settings) as access:
             access.require_supplier(body.supplier_id)
             ident, name = uuid4(), safe_name(body.name)
             created = access.conn.execute(
@@ -562,7 +576,7 @@ def router(engine: Engine, settings: Settings) -> APIRouter:
     def add_contract(
         workspace_id: UUID, dataset_id: UUID, body: Contract, token: Token
     ) -> dict[str, Any]:
-        with authorized(engine, token, workspace_id, "manage") as access:
+        with authorized(engine, token, workspace_id, "manage", quota=settings) as access:
             access.require("dataset", dataset_id)
             if len(body.model_dump_json().encode()) > MAX_CONTRACT_BYTES:
                 raise AccessError(413, "contract_too_large", "Contract exceeds size limit")
@@ -630,19 +644,24 @@ def router(engine: Engine, settings: Settings) -> APIRouter:
 
     @api.post(scoped + "/datasets/{dataset_id}/submissions", status_code=201, tags=["submissions"])
     def upload(workspace_id: UUID, dataset_id: UUID, body: Upload, token: Token) -> dict[str, Any]:
-        with authorized(engine, token, workspace_id, "write") as access:
+        with authorized(engine, token, workspace_id, "write", quota=settings) as access:
             access.require("dataset", dataset_id)
+            require_async_in_production(settings)
             if len(body.mapping.model_dump_json().encode()) > MAX_MAPPING_BYTES:
                 raise AccessError(413, "mapping_too_large", "Mapping exceeds size limit")
+            data = decode_upload(body)
+            before = usage(access.conn, workspace_id, settings)
+            reserve_source(before, len(data))
             ident = ingest_bytes(
                 access.conn,
                 dataset_id=dataset_id,
                 filename=body.filename,
-                data=decode_upload(body),
+                data=data,
                 mapping=body.mapping,
                 feed_mode=body.feed_mode,
                 storage_root=settings.storage_dir,
                 actor=access.principal.actor,
+                quota_before=before,
             )
             return report(access.conn, ident, limit=100)
 
@@ -734,9 +753,10 @@ def router(engine: Engine, settings: Settings) -> APIRouter:
     def validate(
         workspace_id: UUID, submission_id: UUID, body: Validate, token: Token
     ) -> dict[str, Any]:
-        with authorized(engine, token, workspace_id, "write") as access:
+        with authorized(engine, token, workspace_id, "write", quota=settings) as access:
             dataset_id = access.require("submission", submission_id)
             access.require("contract", body.contract_id, dataset_id=dataset_id)
+            require_async_in_production(settings)
             run = validate_submission(
                 access.conn, submission_id, body.contract_id, actor=access.principal.actor
             )
@@ -772,12 +792,13 @@ def router(engine: Engine, settings: Settings) -> APIRouter:
 
     @api.post(scoped + "/validations/{run_id}/comparisons", status_code=201, tags=["comparisons"])
     def comparison(workspace_id: UUID, run_id: UUID, body: Compare, token: Token) -> dict[str, Any]:
-        with authorized(engine, token, workspace_id, "write") as access:
+        with authorized(engine, token, workspace_id, "write", quota=settings) as access:
             dataset_id = access.require("validation", run_id)
             if body.snapshot_id is not None:
                 access.require("snapshot", body.snapshot_id, dataset_id=dataset_id)
             if body.reference_id is not None:
                 access.require("comparison", body.reference_id, dataset_id=dataset_id)
+            require_async_in_production(settings)
             ident = create_comparison(
                 access.conn,
                 run_id,
@@ -810,8 +831,9 @@ def router(engine: Engine, settings: Settings) -> APIRouter:
     def approve(
         workspace_id: UUID, comparison_id: UUID, body: Approve, token: Token
     ) -> dict[str, Any]:
-        with authorized(engine, token, workspace_id, "review") as access:
+        with authorized(engine, token, workspace_id, "review", quota=settings) as access:
             access.require("comparison", comparison_id)
+            require_async_in_production(settings)
             return decide(
                 access.conn,
                 decision="approved",
@@ -913,6 +935,31 @@ def router(engine: Engine, settings: Settings) -> APIRouter:
                 include_values=include_values,
                 limit=limit,
                 after_key=after_key,
+            )
+
+    @api.get(scoped + "/snapshots/{snapshot_id}/export", tags=["snapshots"])
+    def export_snapshot(
+        workspace_id: UUID,
+        snapshot_id: UUID,
+        token: Token,
+        format: Literal["json", "csv"] = "json",
+    ) -> Response:
+        with authorized(engine, token, workspace_id, "read") as access:
+            access.require("snapshot", snapshot_id)
+            exported = snapshot_export(
+                access.conn,
+                snapshot_id,
+                format,
+                workspace_id=workspace_id,
+                actor=access.principal.actor,
+            )
+            return Response(
+                content=exported.content,
+                media_type=exported.media_type,
+                headers={
+                    **exported.headers,
+                    "Content-Disposition": f'attachment; filename="{exported.filename}"',
+                },
             )
 
     @api.post(scoped + "/jobs", status_code=202, tags=["processing"])

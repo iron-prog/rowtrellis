@@ -20,6 +20,7 @@ from dataguard.auth.service import (
     member_role,
     unauthorized,
 )
+from dataguard.config import Settings
 from dataguard.models import (
     Approval,
     ComparisonRun,
@@ -30,6 +31,7 @@ from dataguard.models import (
     Supplier,
     ValidationRun,
 )
+from dataguard.operations.quota import workspace_write
 
 Permission = Literal["read", "write", "review", "manage", "audit"]
 PERMISSION: dict[Permission, frozenset[str]] = {
@@ -122,6 +124,7 @@ def authorized(
     permission: Permission,
     *,
     membership_change: bool = False,
+    quota: Settings | None = None,
 ) -> Iterator[Scope]:
     # The domain operation and authorization use the SAME transaction; the
     # enclosing with block commits before the route returns its response.
@@ -137,4 +140,8 @@ def authorized(
             raise not_found()
         if role not in PERMISSION[permission]:
             raise AccessError(403, "forbidden", "Workspace role does not permit this action")
-        yield Scope(conn, principal, workspace_id, role)
+        if quota is None:
+            yield Scope(conn, principal, workspace_id, role)
+        else:
+            with workspace_write(conn, workspace_id, quota):
+                yield Scope(conn, principal, workspace_id, role)

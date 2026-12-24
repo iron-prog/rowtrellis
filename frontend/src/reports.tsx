@@ -122,6 +122,7 @@ export function DecisionDetails({id}:{id:string}){
 }
 export function SnapshotDetails({id}:{id:string}){
   const {api,base}=useScope();
+  const download=useAction();
   const [values,setValues]=useState(false);
   const [cursor,setCursor]=useState<string|null>(null);
   const [trail,setTrail]=useState<(string|null)[]>([]);
@@ -130,6 +131,7 @@ export function SnapshotDetails({id}:{id:string}){
     <div className="metrics two"><Metric title="Version" value={r.version??'Legacy'}/><Metric title="Accepted rows" value={r.row_count??0}/></div>
     <dl className="facts"><dt>Created</dt><dd>{date(r.created_at)}</dd><dt>Snapshot ID</dt><dd className="mono break">{r.snapshot_id}</dd><dt>State SHA-256</dt><dd className="mono break">{r.state_sha256??'Unavailable'}</dd><dt>Parent snapshot</dt><dd className="mono break">{r.parent_snapshot_id??'Initial snapshot'}</dd></dl>
     {r.legacy?<Notice tone="warning">This legacy snapshot has no verified materialization. Row values cannot be retrieved.</Notice>:<label className="checkline"><input type="checkbox" checked={values} onChange={e=>{setValues(e.target.checked);setCursor(null);setTrail([]);}}/>Show accepted row values</label>}
+    {!r.legacy&&<><div className="actions"><Button disabled={download.busy} onClick={()=>download.run(signal=>api.download(base+'/snapshots/'+id+'/export?format=json','snapshot-v'+r.version+'.json',signal))}>Download exact JSON</Button><Button disabled={download.busy} onClick={()=>download.run(signal=>api.download(base+'/snapshots/'+id+'/export?format=csv','snapshot-v'+r.version+'.csv',signal))}>Download CSV</Button></div><Notice>JSON preserves exact values. CSV prefixes text cells with an apostrophe for spreadsheet use.</Notice><ErrorBox error={download.error}/></>}
     {values&&<><Notice>Large integers beyond JavaScript's safe range are shown as strings to preserve exact digits.</Notice>
       {r.records?.length?<Table label="Accepted records" headers={['Record key','Source submission','Source row','Data']}>{r.records.map(v=><tr key={v.record_key}><td className="mono" title={v.record_key}>{short(v.record_key)}</td><td className="mono" title={v.source_submission_id}>{short(v.source_submission_id)}</td><td>{v.source_row}</td><td><Json value={v.data}/></td></tr>)}</Table>:<Empty title="No records on this page"/>}
       <Pager offset={trail.length*20} count={r.records?.length??0} more={!!r.next_after_key} previous={()=>{setCursor(trail[trail.length-1]??null);setTrail(t=>t.slice(0,-1));}} next={()=>{if(r.next_after_key){setTrail(t=>[...t,cursor]);setCursor(r.next_after_key);}}}/>

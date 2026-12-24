@@ -323,3 +323,31 @@ environment:
   registration, automated billing, email dispatch, or live customer deployment
   was performed. See the [pilot launch checklist](pilot-launch.md) for go/no-go
   requirements before admitting real customer data.
+
+## 0.10.1 release-readiness verification
+
+Run in a disposable Linux workspace with synthetic fixtures and native
+PostgreSQL 16.2, not customer data.
+
+| Check | Result |
+|---|---|
+| Strict Ruff lint/format and mypy | Pass |
+| uv lock consistency (offline) | Pass; package version only changed in the lock |
+| Alembic offline SQL generation | Pass; migration head unchanged |
+| TypeScript / Vite build | Pass |
+| Frontend Vitest | 40 passed |
+| Backend pytest / PostgreSQL | 421 passed, no skips; 93.09% statement/branch coverage (90% required) |
+| Native CLI | Synthetic ingest, contract publish, validate, compare and approve pass |
+| Native HTTP demo | Pass; authenticated full/delta approval, role denial, isolation, session revocation |
+| Native worker and scheduler demo | Pass; 8 succeeded, 2 cancelled, accepted head version 2 |
+| Dependency inventories | CycloneDX Python and frontend generation pass locally |
+| YAML and shell syntax | Pass; quota configuration shared by API, worker and scheduler |
+| Patch replay | Clean Phase 10 tree replay matches staged tree |
+
+The workspace had an existing dependency environment; the native HTTP and jobs
+demo used offline/no-sync mode after a dependency-sync invocation did not
+complete. A fresh locked download, public advisory checks, remote GitHub Actions,
+Docker TLS/image/recovery drill and real Chromium UI download/onboarding smoke
+remain to be run. The Chromium launcher was present but its browser binary was
+not available. No external security certification, public deployment or real
+customer data was involved.

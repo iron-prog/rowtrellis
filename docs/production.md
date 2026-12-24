@@ -194,8 +194,11 @@ Restore verifies the schema and archive before admitting traffic, requires an
 empty application schema and storage, restores data as the migration owner,
 revalidates referenced originals and reapplies migration marker protection.
 It invalidates all browser sessions and outstanding invitation codes and clears process heartbeats, preserving
-durable jobs and previously authorized pending work; expired claims follow
-normal lease recovery. The target may be partially restored if an operation
+durable non-approval work; expired claims follow normal lease recovery. All queued
+and running approval intents are cancelled with recovery_review_required and an
+audit event. Review recovered memberships, account/password state and comparison
+evidence before reopening ingress. A reviewer must submit a fresh explicit
+approval after recovery. The target may be partially restored if an operation
 fails: do not start it. Investigate and use a new isolated fresh target if
 necessary. The source is not modified by recovery. Confirm actual user login,
 dataset head and original download, review/audit history and job processing
@@ -231,3 +234,25 @@ retention/deletion and encrypted offsite backup policies, test restore from
 offsite, conduct independent security and realistic load testing, and address
 MFA/SSO and any customer/regulatory requirements. No independent penetration,
 scale or availability guarantee is asserted.
+
+## Workspace usage and original-file reconciliation (0.10.1)
+
+Configure the same `DATAGUARD_WORKSPACE_MAX_*` values for API, worker and scheduler
+via the production environment file. These are logical limits, not disk quotas.
+Use the overview and scoped usage endpoint to monitor headroom. Set host volume
+and backup alerts independently. Heavy writes in the production HTTP API must
+use durable jobs. Local CLI is trusted operator access; do not expose it.
+
+After a verified maintenance backup, stop all writers including any manually
+started runtime containers and CLI sessions. Check unreferenced content-addressed
+files before choosing whether to remove them:
+
+```sh
+python3 scripts/production.py check-orphans --confirm-maintenance
+python3 scripts/production.py prune-orphans --confirm-maintenance --confirm-delete-unreferenced
+```
+
+The first command is read-only; the second deletes only verified unreferenced
+canonical originals. Shared references across all workspaces are preserved.
+Unexpected or corrupt files stop the operation; unknown temporary filenames
+are not deleted automatically. Never run either while writes can occur.

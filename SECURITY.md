@@ -59,3 +59,14 @@ credentials or customer data in public issues.
 See [production runbook](docs/production.md), [authorization and deployment limits](docs/auth-api.md) and [processing reliability](docs/processing.md).
 
 See [customer onboarding](docs/customer-onboarding.md) for private enrollment and pilot handoff.
+
+### Release 0.10.1 boundaries
+
+Customer writes use strict UTF-8 JSON checks. Logical workspace caps and a
+durable queue limit growth but are not a physical storage quota or a complete
+DoS defense. Configure external connection and disk limits. The single-host
+pilot is not an independently audited multi-tenant SaaS deployment. Recovery
+cancels unfinished approval jobs; reconcile restored access before reopening
+ingress. Snapshot export is tenant-scoped, audit logged and integrity checked.
+Use JSON for exact interchange; CSV changes text representation for spreadsheet
+safety and does not guarantee identical behavior in every spreadsheet program.

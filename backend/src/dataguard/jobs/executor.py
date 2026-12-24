@@ -23,6 +23,7 @@ from dataguard.jobs.queue import (
 )
 from dataguard.jobs.types import ApproveTask, CompareTask, IngestTask, ProcessTask, stored_task
 from dataguard.models import ComparisonRun, ProcessingJob, Submission, ValidationRun
+from dataguard.operations.quota import reserve_source, workspace_write
 from dataguard.validation.service import audit, validate_submission
 
 
@@ -54,87 +55,92 @@ def run_task(conn: Connection, row: Any, settings: Settings) -> dict[str, Any]:
     if resolve_task(scope, task) != row.dataset_id:
         raise IngestionError("invalid_job_scope", "Job dataset does not match its resources")
     actor = scope.principal.actor
-    if isinstance(task, IngestTask):
-        if (
-            row.upload_bytes is None
-            or hashlib.sha256(row.upload_bytes).hexdigest() != task.file_sha256
-        ):
-            raise IngestionError("invalid_job_file", "Queued file digest does not match")
-        ident = ingest_bytes(
-            conn,
-            dataset_id=task.dataset_id,
-            filename=task.filename,
-            data=row.upload_bytes,
-            mapping=task.mapping,
-            feed_mode=task.feed_mode,
-            storage_root=settings.storage_dir,
-            actor=actor,
-        )
-        return {"submission_id": str(ident)}
-    if isinstance(task, ApproveTask):
-        evidence = decide(
-            conn,
-            decision="approved",
-            actor=actor,
-            comparison_id=task.comparison_id,
-            note=task.note,
-            acknowledge_warnings=task.acknowledge_warnings,
-        )
-        return {
-            key: evidence[key]
-            for key in (
-                "decision_id",
-                "decision",
-                "submission_id",
-                "snapshot_id",
-                "snapshot_version",
+    with workspace_write(conn, row.workspace_id, settings) as before:
+        if isinstance(task, IngestTask):
+            if (
+                row.upload_bytes is None
+                or hashlib.sha256(row.upload_bytes).hexdigest() != task.file_sha256
+            ):
+                raise IngestionError("invalid_job_file", "Queued file digest does not match")
+            reserve_source(before, len(row.upload_bytes))
+            ident = ingest_bytes(
+                conn,
+                dataset_id=task.dataset_id,
+                filename=task.filename,
+                data=row.upload_bytes,
+                mapping=task.mapping,
+                feed_mode=task.feed_mode,
+                storage_root=settings.storage_dir,
+                actor=actor,
+                quota_before=before,
             )
+            return {"submission_id": str(ident)}
+        if isinstance(task, ApproveTask):
+            evidence = decide(
+                conn,
+                decision="approved",
+                actor=actor,
+                comparison_id=task.comparison_id,
+                note=task.note,
+                acknowledge_warnings=task.acknowledge_warnings,
+            )
+            return {
+                key: evidence[key]
+                for key in (
+                    "decision_id",
+                    "decision",
+                    "submission_id",
+                    "snapshot_id",
+                    "snapshot_version",
+                )
+            }
+        if isinstance(task, CompareTask):
+            comparison_id = create_comparison(
+                conn,
+                task.run_id,
+                snapshot_id=task.snapshot_id,
+                reference_id=task.reference_id,
+                actor=actor,
+            )
+            submission = conn.scalar(
+                select(ValidationRun.submission_id).where(ValidationRun.id == task.run_id)
+            )
+            outcome = conn.scalar(
+                select(ComparisonRun.projection_outcome).where(ComparisonRun.id == comparison_id)
+            )
+            return {
+                "comparison_id": str(comparison_id),
+                "submission_id": str(submission),
+                "validation_run_id": str(task.run_id),
+                "projection_outcome": outcome,
+            }
+        # Scheduled jobs process an unvalidated incoming submission only once.
+        # This explicit row lock makes the check atomic with validation even if a
+        # manual synchronous or asynchronous operation races the scheduler.
+        if row.schedule_id is not None:
+            status = conn.scalar(
+                select(Submission.status)
+                .where(Submission.id == task.submission_id)
+                .with_for_update()
+            )
+            if status != "received":
+                return {"submission_id": str(task.submission_id), "skipped": "already_processed"}
+        run_id = validate_submission(conn, task.submission_id, task.contract_id, actor=actor)
+        outcome = conn.scalar(select(ValidationRun.outcome).where(ValidationRun.id == run_id))
+        result: dict[str, Any] = {
+            "submission_id": str(task.submission_id),
+            "validation_run_id": str(run_id),
+            "outcome": outcome,
         }
-    if isinstance(task, CompareTask):
-        comparison_id = create_comparison(
-            conn,
-            task.run_id,
-            snapshot_id=task.snapshot_id,
-            reference_id=task.reference_id,
-            actor=actor,
-        )
-        submission = conn.scalar(
-            select(ValidationRun.submission_id).where(ValidationRun.id == task.run_id)
-        )
-        outcome = conn.scalar(
-            select(ComparisonRun.projection_outcome).where(ComparisonRun.id == comparison_id)
-        )
-        return {
-            "comparison_id": str(comparison_id),
-            "submission_id": str(submission),
-            "validation_run_id": str(task.run_id),
-            "projection_outcome": outcome,
-        }
-    # Scheduled jobs process an unvalidated incoming submission only once.
-    # This explicit row lock makes the check atomic with validation even if a
-    # manual synchronous or asynchronous operation races the scheduler.
-    if row.schedule_id is not None:
-        status = conn.scalar(
-            select(Submission.status).where(Submission.id == task.submission_id).with_for_update()
-        )
-        if status != "received":
-            return {"submission_id": str(task.submission_id), "skipped": "already_processed"}
-    run_id = validate_submission(conn, task.submission_id, task.contract_id, actor=actor)
-    outcome = conn.scalar(select(ValidationRun.outcome).where(ValidationRun.id == run_id))
-    result: dict[str, Any] = {
-        "submission_id": str(task.submission_id),
-        "validation_run_id": str(run_id),
-        "outcome": outcome,
-    }
-    if isinstance(task, ProcessTask) and outcome in ("pass", "review"):
-        # Atomic two-stage pipeline; never approves. If comparison fails the
-        # validation rolls back too, so retry cannot create duplicate runs.
-        comparison_id = create_comparison(conn, run_id, actor=actor)
-        result["comparison_id"] = str(comparison_id)
-        result["projection_outcome"] = conn.scalar(
-            select(ComparisonRun.projection_outcome).where(ComparisonRun.id == comparison_id)
-        )
-    return result
+        if isinstance(task, ProcessTask) and outcome in ("pass", "review"):
+            # Atomic two-stage pipeline; never approves. If comparison fails the
+            # validation rolls back too, so retry cannot create duplicate runs.
+            comparison_id = create_comparison(conn, run_id, actor=actor)
+            result["comparison_id"] = str(comparison_id)
+            result["projection_outcome"] = conn.scalar(
+                select(ComparisonRun.projection_outcome).where(ComparisonRun.id == comparison_id)
+            )
+        return result
 
 
 def classify_error(exc: Exception) -> tuple[str, bool]:

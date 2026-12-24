@@ -258,17 +258,31 @@ def restore_backup(compose: Compose, directory: Path) -> None:
     with (directory / "originals.tar").open("rb") as source:
         compose.storage("restore", stdin=source)
     compose.storage("check")
-    # A restored deployment must not trust old browser sessions or process
-    # liveness. Durable work remains; stale claims use ordinary lease recovery.
-    compose.sql(
-        "BEGIN; TRUNCATE auth_sessions, processing_nodes; "
-        "UPDATE workspace_invitations SET revoked_at=clock_timestamp() "
-        "WHERE accepted_at IS NULL AND revoked_at IS NULL; "
-        "UPDATE processing_jobs SET lease_until=clock_timestamp() WHERE status='running'; "
+    # Keep restored history, but never replay pre-disaster approval intent.
+    compose.sql("BEGIN; " + RECOVERY_RESET_SQL +
         "REVOKE INSERT, UPDATE, DELETE, TRUNCATE, REFERENCES, TRIGGER "
         "ON TABLE alembic_version FROM dataguard_app; "
-        "GRANT SELECT ON TABLE alembic_version TO dataguard_app; COMMIT;"
-    )
+        "GRANT SELECT ON TABLE alembic_version TO dataguard_app; COMMIT;")
+
+
+RECOVERY_RESET_SQL = """
+TRUNCATE auth_sessions, processing_nodes;
+UPDATE workspace_invitations SET revoked_at=clock_timestamp()
+WHERE accepted_at IS NULL AND revoked_at IS NULL;
+WITH cancelled AS (
+    UPDATE processing_jobs
+    SET status='cancelled', finished_at=clock_timestamp(), result=NULL,
+        error_code='recovery_review_required', lease_token=NULL, lease_until=NULL,
+        payload='{}'::jsonb, upload_bytes=NULL
+    WHERE kind='approve' AND status IN ('queued','running')
+    RETURNING id, workspace_id
+)
+INSERT INTO audit_events(id, workspace_id, actor, action, entity_type, entity_id, details)
+SELECT gen_random_uuid(), workspace_id, 'restore-operator', 'job_cancelled',
+       'processing_job', id, jsonb_build_object('reason','recovery_review_required')
+FROM cancelled;
+UPDATE processing_jobs SET lease_until=clock_timestamp() WHERE status='running';
+"""
 
 
 def main():
@@ -290,6 +304,11 @@ def main():
             p.add_argument("--confirm-maintenance", action="store_true")
         if name == "restore":
             p.add_argument("--confirm-fresh-target", action="store_true")
+    for name in ("check-orphans", "prune-orphans"):
+        p = commands.add_parser(name)
+        p.add_argument("--confirm-maintenance", action="store_true")
+        if name == "prune-orphans":
+            p.add_argument("--confirm-delete-unreferenced", action="store_true")
     args = parser.parse_args()
     try:
         if args.command == "init-secrets":
@@ -315,6 +334,14 @@ def main():
             if not args.confirm_maintenance:
                 raise ValueError("Explicitly confirm maintenance downtime first")
             create_backup(Compose(args.env_file.resolve(), args.project), args.directory.absolute())
+        elif args.command in ("check-orphans", "prune-orphans"):
+            if not args.confirm_maintenance:
+                raise ValueError("Explicitly confirm maintenance downtime first")
+            if args.command == "prune-orphans" and not args.confirm_delete_unreferenced:
+                raise ValueError("Explicitly confirm removal of verified unreferenced originals")
+            compose = Compose(args.env_file.resolve(), args.project)
+            compose.require_maintenance()
+            compose.storage("orphans" if args.command == "check-orphans" else "prune-orphans")
         elif args.command == "restore":
             if not args.confirm_fresh_target:
                 raise ValueError("Explicitly confirm a fresh, isolated restore target")

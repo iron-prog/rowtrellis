@@ -52,6 +52,11 @@ class Settings(BaseSettings):
     session_ttl_minutes: int = Field(default=480, ge=5, le=1440)
     login_attempts_per_minute: int = Field(default=60, ge=10, le=600)
 
+    workspace_max_source_bytes: int = Field(default=268_435_456, ge=1, le=100 * 1024**3)
+    workspace_max_retained_rows: int = Field(default=250_000, ge=1, le=10_000_000)
+    workspace_max_artifacts: int = Field(default=2000, ge=1, le=100_000)
+    workspace_max_jobs: int = Field(default=5000, ge=1, le=100_000)
+
     job_max_pending_workspace: int = Field(default=20, ge=1, le=100)
     job_max_pending_global: int = Field(default=100, ge=1, le=500)
     job_max_attempts: int = Field(default=3, ge=1, le=10)

@@ -94,9 +94,10 @@ def create_app(settings: Settings | None = None, *, engine: Engine | None = None
             "name_conflict",
             "legacy_head",
             "baseline_required",
+            "workspace_quota",
         }:
             status = 409
-        elif exc.code == "file_too_large":
+        elif exc.code in {"file_too_large", "export_too_large"}:
             status = 413
         else:
             status = 422

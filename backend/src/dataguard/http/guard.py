@@ -6,11 +6,13 @@ from contextlib import contextmanager
 from threading import BoundedSemaphore, Lock
 from time import monotonic
 
+from starlette.concurrency import run_in_threadpool
 from starlette.responses import JSONResponse
 from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
 from dataguard.auth.service import AccessError
 from dataguard.ingestion.types import MAX_FILE_BYTES, MAX_MAPPING_BYTES
+from dataguard.strict_json import loads_strict
 
 DEFAULT_LIMIT = 512 * 1024
 AUTH_LIMIT = 8 * 1024
@@ -100,6 +102,13 @@ class RequestGuard:
                     or content_types[0].split(b";", 1)[0].strip().lower() != b"application/json"
                 ):
                     await error(415, "unsupported_media_type", "Use application/json")
+                    return
+                # Parse the raw bounded body before FastAPI discards duplicate keys.
+                # Never echo the offending key/value, password or uploaded bytes.
+                try:
+                    await run_in_threadpool(loads_strict, bytes(body))
+                except (ValueError, RecursionError):
+                    await error(422, "invalid_request", "Request requires unambiguous UTF-8 JSON")
                     return
             sent = False
 
