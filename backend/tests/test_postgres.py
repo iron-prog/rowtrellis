@@ -5,6 +5,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 from uuid import uuid4
 
+import openpyxl
 import pytest
 from alembic import command
 from alembic.config import Config
@@ -18,6 +19,8 @@ from dataguard import SCHEMA_REVISION
 from dataguard.api import create_app
 from dataguard.config import Settings
 from dataguard.db import build_engine
+from dataguard.ingestion.service import ingest, init_dataset, report
+from dataguard.ingestion.types import ColumnMapping, IngestionError, MappingSpec
 from dataguard.models import (
     Approval,
     AuditEvent,
@@ -25,7 +28,9 @@ from dataguard.models import (
     ContractVersion,
     Dataset,
     DatasetHead,
+    IngestionBatch,
     Issue,
+    NormalizedRecord,
     Snapshot,
     SnapshotRecord,
     Submission,
@@ -379,3 +384,225 @@ def test_approval_preserves_referenced_result(conn):
             update(ValidationRun).where(ValidationRun.id == run_id).values(outcome="review")
         ),
     )
+
+
+def test_phase2_upgrade_preserves_phase1_data(pg):
+    engine, cfg, _ = pg
+    command.downgrade(cfg, "20261224_0001")
+    assert "normalized_records" not in inspect(engine).get_table_names()
+    with engine.begin() as conn:
+        legacy = dataset(conn, "legacy")
+    try:
+        command.upgrade(cfg, "head")
+        with engine.connect() as conn:
+            assert conn.scalar(select(Dataset.id).where(Dataset.id == legacy[1])) == legacy[1]
+            assert conn.scalar(select(Submission.id).where(Submission.id == legacy[3])) == legacy[3]
+        command.check(cfg)
+    finally:
+        # Reset only our explicitly disposable test DB, not a customer DB.
+        command.downgrade(cfg, "base")
+        command.upgrade(cfg, "head")
+
+
+def supplier_args():
+    return dict(
+        workspace_slug="demo",
+        workspace_name="Demo",
+        supplier_name="Supplier",
+        dataset_slug="inventory",
+        dataset_name="Inventory",
+    )
+
+
+def mapping():
+    return MappingSpec(
+        columns=[
+            ColumnMapping(source="SKU", target="sku", kind="string"),
+            ColumnMapping(source="Price", target="price", kind="decimal"),
+            ColumnMapping(source="Stock", target="stock", kind="integer"),
+        ]
+    )
+
+
+def test_init_dataset_idempotent_and_no_rename(conn):
+    ident = init_dataset(conn, **supplier_args())
+    assert init_dataset(conn, **supplier_args()) == ident
+    with pytest.raises(IngestionError, match="different name"):
+        init_dataset(conn, **(supplier_args() | {"dataset_name": "Other"}))
+    with pytest.raises(IngestionError, match="different name"):
+        init_dataset(conn, **(supplier_args() | {"workspace_name": "Other"}))
+    with pytest.raises(IngestionError, match="invalid"):
+        init_dataset(conn, **(supplier_args() | {"dataset_slug": " "}))
+    assert conn.scalar(select(Dataset.name).where(Dataset.id == ident)) == "Inventory"
+
+
+def test_ingestion_and_report(conn, tmp_path):
+    ident = init_dataset(conn, **supplier_args())
+    path = tmp_path / "inventory.csv"
+    path.write_bytes(b"SKU,Price,Stock,Note\n0001,19.950,5,extra\n0002,invalid,broken,x\n\n")
+    storage = tmp_path / "storage"
+    submission = ingest(
+        conn, dataset_id=ident, path=path, mapping=mapping(), feed_mode="full", storage_root=storage
+    )
+    summary = report(conn, submission)
+    assert summary["rows"] == 2 and summary["blank_rows"] == 1
+    assert summary["invalid_rows"] == 1 and summary["issue_count"] == 2
+    assert summary["unmapped_headers"] == ["Note"]
+    assert summary["findings"] == [
+        {
+            "source_row": 3,
+            "fields": [
+                {"field": "price", "code": "invalid_decimal"},
+                {"field": "stock", "code": "invalid_integer"},
+            ],
+        }
+    ]
+    assert "normalized_rows" not in summary
+    assert "broken" not in str(summary)
+    full = report(conn, submission, include_values=True)
+    assert full["normalized_rows"][0]["data"] == {"sku": "0001", "price": "19.950", "stock": 5}
+    assert full["normalized_rows"][1]["data"] == {"sku": "0002", "price": None, "stock": None}
+    key = conn.scalar(select(Submission.storage_key).where(Submission.id == submission))
+    assert (storage / key).read_bytes() == path.read_bytes()
+    assert conn.scalar(select(Submission.status).where(Submission.id == submission)) == "received"
+    assert conn.execute(select(Snapshot.id)).first() is None
+    assert (
+        conn.scalar(select(AuditEvent.action).where(AuditEvent.entity_id == submission))
+        == "normalized"
+    )
+    repeat = ingest(
+        conn,
+        dataset_id=ident,
+        path=path,
+        mapping=mapping(),
+        feed_mode="delta",
+        storage_root=storage,
+    )
+    assert repeat != submission
+    assert conn.scalar(select(Submission.storage_key).where(Submission.id == repeat)) == key
+    assert report(conn, repeat)["feed_mode"] == "delta"
+
+
+def test_ingestion_fails_without_partial_records(conn, tmp_path):
+    path = tmp_path / "missing.csv"
+    ident = init_dataset(conn, **supplier_args())
+    with pytest.raises(IngestionError, match="Dataset does not exist"):
+        ingest(
+            conn,
+            dataset_id=uuid4(),
+            path=path,
+            mapping=mapping(),
+            feed_mode="full",
+            storage_root=tmp_path,
+        )
+    with pytest.raises(IngestionError, match="Feed mode"):
+        ingest(
+            conn,
+            dataset_id=ident,
+            path=path,
+            mapping=mapping(),
+            feed_mode="invalid",
+            storage_root=tmp_path,
+        )
+    path.write_bytes(b"SKU\n0001")
+    with pytest.raises(IngestionError, match="mapped headers"):
+        ingest(
+            conn,
+            dataset_id=ident,
+            path=path,
+            mapping=mapping(),
+            feed_mode="full",
+            storage_root=tmp_path / "storage",
+        )
+    assert not (tmp_path / "storage").exists()
+    assert conn.execute(select(Submission.id)).first() is None
+    with pytest.raises(IngestionError, match="does not exist"):
+        report(conn, uuid4())
+
+
+def test_staging_constraints(conn):
+    _, _, _, submission = dataset(conn, "staging")
+    rejected(
+        conn,
+        lambda: conn.execute(
+            insert(NormalizedRecord).values(
+                submission_id=submission, source_row=2, data={}, findings=[]
+            )
+        ),
+    )
+    batch = dict(
+        submission_id=submission,
+        file_format="csv",
+        headers=["SKU"],
+        mapping={},
+        row_count=1,
+        blank_rows=0,
+        invalid_rows=0,
+        issue_count=0,
+    )
+    rejected(
+        conn, lambda: conn.execute(insert(IngestionBatch).values(**(batch | {"invalid_rows": 2})))
+    )
+    rejected(
+        conn, lambda: conn.execute(insert(IngestionBatch).values(**(batch | {"sheet": "bad"})))
+    )
+    conn.execute(insert(IngestionBatch).values(**batch))
+    rejected(
+        conn,
+        lambda: conn.execute(
+            insert(NormalizedRecord).values(
+                submission_id=submission, source_row=1, data={}, findings=[]
+            )
+        ),
+    )
+    row = insert(NormalizedRecord).values(
+        submission_id=submission, source_row=2, data={"sku": "001"}, findings=[]
+    )
+    conn.execute(row)
+    rejected(conn, lambda: conn.execute(row))
+
+
+def test_xlsx_staging_and_transaction_rollback(conn, tmp_path):
+    ident = init_dataset(conn, **supplier_args())
+    path = tmp_path / "inventory.xlsx"
+    workbook = openpyxl.Workbook()
+    sheet = workbook.active
+    sheet.title = "Inventory"
+    sheet.append(["SKU", "Price", "Stock"])
+    sheet.append(["0007", 12.5, 3])
+    sheet.append(["0008", "=1+1", 2])
+    workbook.save(path)
+    workbook.close()
+    storage = tmp_path / "storage"
+    # An interrupted caller must not leave partial DB state.
+    with pytest.raises(RuntimeError, match="abort"), conn.begin_nested():
+        ingest(
+            conn,
+            dataset_id=ident,
+            path=path,
+            mapping=mapping(),
+            feed_mode="full",
+            storage_root=storage,
+        )
+        raise RuntimeError("abort")
+    assert conn.execute(select(Submission.id)).first() is None
+    assert conn.execute(select(IngestionBatch.submission_id)).first() is None
+    assert conn.execute(select(NormalizedRecord.submission_id)).first() is None
+    assert conn.execute(select(AuditEvent.id)).first() is None
+    assert len([p for p in storage.rglob("*") if p.is_file()]) == 1
+    # The same original can safely be retried.
+    submission = ingest(
+        conn,
+        dataset_id=ident,
+        path=path,
+        mapping=mapping(),
+        feed_mode="full",
+        storage_root=storage,
+    )
+    result = report(conn, submission, include_values=True)
+    assert result["sheet"] == "Inventory"
+    assert result["format"] == "xlsx"
+    assert result["normalized_rows"][0]["data"] == {"sku": "0007", "price": "12.5", "stock": 3}
+    assert result["findings"] == [
+        {"source_row": 3, "fields": [{"field": "price", "code": "formula_not_supported"}]}
+    ]

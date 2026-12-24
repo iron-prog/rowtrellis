@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Run the same foundation checks as CI; require explicit test DB for full verification.
+# Run the same project checks as CI; require explicit test DB for full verification.
 set -euo pipefail
 cd "$(dirname "${BASH_SOURCE[0]}")/.."
 
@@ -32,4 +32,4 @@ fi
   npm test
   npm run build
 )
-printf 'Foundation checks passed (%s mode; Docker runtime smoke is separate).\n' "$mode"
+printf 'DataGuard checks passed (%s mode; Docker runtime smoke is separate).\n' "$mode"

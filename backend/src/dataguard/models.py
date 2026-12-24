@@ -254,3 +254,49 @@ class AuditEvent(Identity, Created, Base):
         CheckConstraint("jsonb_typeof(details) = 'object'", name="details_object"),
         Index("ix_audit_events_workspace_created", "workspace_id", "created_at"),
     )
+
+
+class IngestionBatch(Created, Base):
+    """One completed normalization batch per uploaded submission."""
+
+    __tablename__ = "ingestion_batches"
+    submission_id: Mapped[UUID] = mapped_column(ForeignKey("submissions.id"), primary_key=True)
+    file_format: Mapped[str] = mapped_column(String(8), nullable=False)
+    sheet: Mapped[str | None] = mapped_column(String(31))
+    headers: Mapped[list[str]] = mapped_column(JSONB, nullable=False)
+    mapping: Mapped[dict[str, Any]] = mapped_column(JSONB, nullable=False)
+    row_count: Mapped[int] = mapped_column(BigInteger, nullable=False)
+    blank_rows: Mapped[int] = mapped_column(BigInteger, nullable=False)
+    invalid_rows: Mapped[int] = mapped_column(BigInteger, nullable=False)
+    issue_count: Mapped[int] = mapped_column(BigInteger, nullable=False)
+    __table_args__ = (
+        CheckConstraint(
+            "(file_format = 'csv' AND sheet IS NULL) OR "
+            "(file_format = 'xlsx' AND sheet IS NOT NULL)",
+            name="format_sheet",
+        ),
+        CheckConstraint("jsonb_typeof(headers) = 'array'", name="headers_array"),
+        CheckConstraint("jsonb_typeof(mapping) = 'object'", name="mapping_object"),
+        CheckConstraint(
+            "row_count >= 0 AND blank_rows >= 0 AND invalid_rows >= 0 "
+            "AND invalid_rows <= row_count AND issue_count >= invalid_rows",
+            name="counts",
+        ),
+    )
+
+
+class NormalizedRecord(Base):
+    """Source rows only; these records are never accepted snapshots."""
+
+    __tablename__ = "normalized_records"
+    submission_id: Mapped[UUID] = mapped_column(
+        ForeignKey("ingestion_batches.submission_id"), primary_key=True
+    )
+    source_row: Mapped[int] = mapped_column(BigInteger, primary_key=True)
+    data: Mapped[dict[str, Any]] = mapped_column(JSONB, nullable=False)
+    findings: Mapped[list[dict[str, str]]] = mapped_column(JSONB, nullable=False)
+    __table_args__ = (
+        CheckConstraint("source_row > 1", name="source_row"),
+        CheckConstraint("jsonb_typeof(data) = 'object'", name="data_object"),
+        CheckConstraint("jsonb_typeof(findings) = 'array'", name="findings_array"),
+    )

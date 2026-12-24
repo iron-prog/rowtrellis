@@ -1,7 +1,7 @@
 [project]
 name = "dataguard-foundation"
-version = "0.1.0"
-description = "Self-hosted supplier data quality platform — Phase 1 foundation"
+version = "0.2.0"
+description = "Self-hosted supplier data quality platform — Phase 2 ingestion"
 readme = "README.md"
 requires-python = ">=3.12,<3.14"
 license = "Apache-2.0"
@@ -12,7 +12,12 @@ dependencies = [
   "psycopg[binary]>=3.2,<4",
   "sqlalchemy>=2.0,<2.1",
   "uvicorn>=0.34,<1",
+  "openpyxl>=3.1.5,<4",
+  "defusedxml>=0.7.1,<1",
 ]
+
+[project.scripts]
+dataguard = "dataguard.cli:main"
 
 [dependency-groups]
 dev = [
@@ -21,6 +26,8 @@ dev = [
   "pytest>=8.3,<10",
   "pytest-cov>=6,<8",
   "ruff>=0.11,<1",
+  "types-defusedxml>=0.7,<1",
+  "types-openpyxl>=3.1,<4",
 ]
 
 [build-system]

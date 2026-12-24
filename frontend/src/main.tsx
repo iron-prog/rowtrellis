@@ -28,7 +28,7 @@ function App() {
     <main>
       <header><strong>DataGuard</strong><span>System status</span></header>
       <section aria-labelledby="title">
-        <h1 id="title">Foundation status</h1>
+        <h1 id="title">System readiness</h1>
         <div className="status" aria-live="polite" role="status">
           <span className={loading ? 'dot' : health?.status === 'ok' && !failed ? 'dot ready' : 'dot problem'} />
           <strong>{status}</strong>
@@ -36,7 +36,7 @@ function App() {
         {health && !loading && <p>Backend version: {health.version}</p>}
         <button type="button" disabled={loading} onClick={() => setAttempt((n) => n + 1)}>Check again</button>
       </section>
-      <p className="note">Phase 1 initializes the database and verifies service readiness. Dataset processing is not available yet.</p>
+      <p className="note">CSV and XLSX ingestion is available through the local CLI. Browser uploads and validation are not available yet.</p>
     </main>
   );
 }

@@ -28,3 +28,23 @@ PostgreSQL integration cases include invalid file metadata, JSON rule shape, dup
 The Docker daemon is not available in this workspace; **Docker image builds, runtime Compose restart/persistence checks and the GitHub Actions hosted job have not been executed.** The committed workflow includes a Compose build, HTTP smoke and restart job that can exercise these once pushed. Before moving on, run Docker locally or in CI and investigate any failures. Image and action major tags are not digest-pinned; the Python and npm dependencies are locked.
 
 No customer-facing data functionality, authentication, full approval transaction, or upload storage mechanism has been implemented yet. Coverage and dependency audit findings describe the narrow foundation and current known advisories only, not production readiness or a security guarantee.
+
+# Phase 2 verification record — 2026-12-24
+
+The full `scripts/verify.sh` succeeded against native PostgreSQL 16.2 and Python 3.12.16. Synthetic data only.
+
+| Check | Result |
+|---|---|
+| Locked backend install, Ruff lint and formatting, strict mypy | Pass (12 source files type checked) |
+| Backend tests | 135 passed, 0 skipped (107 non-PostgreSQL, 28 real PostgreSQL) |
+| Backend branch-aware coverage | 97.61% of 712 measured statements and 210 branches; 90% CI threshold passed |
+| Additive migration | Upgrade from Phase 1 with existing records, downgrade/re-upgrade in disposable DB, ORM schema check, offline SQL: pass |
+| Real CLI CSV ingestion | Four staged rows, one blank row, one invalid row, two findings, one unmapped header; report retrieved separately matches ingestion report byte for byte |
+| Real CLI XLSX ingestion | Two staged rows, one formula finding, explicit captured worksheet and delta mode |
+| Integrity | Stored original SHA-256 matches both source files; leading-zero identifier and decimal scale preserved; rollback and retry tested |
+| Frontend | npm ci, typecheck, all six Vitest tests, Vite production build: pass |
+| CI configuration | Compose config, actionlint and shell syntax: pass |
+
+Tests also cover malformed and non-UTF-8 CSV, quoting/source line tracking, input size/row/column/text limits, malformed/unsafe XLSX archives, false worksheet dimensions, sheet selection, strict mapping, formula/error values, duplicate submission storage, JSONB constraints and transaction rollback.
+
+The Docker daemon is unavailable in this verification workspace. Docker runtime, the new Compose ingestion smoke step and GitHub-hosted CI remain to be run on the user's machine or GitHub. No Phase 2 dependency vulnerability audit or untrusted-upload penetration test is claimed. No customer-facing API, production access control, business validation rules, background workers, approval or data-retention automation have been implemented.

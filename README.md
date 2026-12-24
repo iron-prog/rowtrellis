@@ -1,6 +1,6 @@
-# DataGuard — Phase 1
+# DataGuard — Phase 2
 
-DataGuard is a working name for a self-hosted supplier data validation and approval platform. Phase 1 is the **foundation**, not a finished data quality product. It includes a versioned PostgreSQL schema, a minimal FastAPI readiness API, a React status page, locked dependencies, Docker Compose and CI.
+DataGuard is a working name for a self-hosted supplier data validation and approval platform. The current local-development release adds CSV/XLSX ingestion to the Phase 1 foundation: a versioned PostgreSQL schema, FastAPI readiness API, React status page, locked dependencies, Docker Compose and CI. It is not a finished data quality product.
 
 ## Start with Docker
 
@@ -42,6 +42,41 @@ npm run dev
 ```
 
 The Vite dev server (http://127.0.0.1:5173) proxies `/api/` to the backend. No CORS relaxation is needed. The backend config also accepts `DATAGUARD_DATABASE_URL` as a secret override using the driver `postgresql+psycopg`.
+
+## Ingest a synthetic supplier file
+
+With the Docker services running and the API healthy, copy the sample files into the API container. All ingestion commands are **local administrative commands**, not public HTTP endpoints.
+
+```sh
+docker compose cp examples/supplier-inventory.csv api:/tmp/inventory.csv
+docker compose cp examples/inventory-mapping.json api:/tmp/mapping.json
+DATASET_ID=$(docker compose exec -T api dataguard init-dataset \
+  --workspace-slug demo --workspace-name Demo \
+  --supplier-name Supplier --dataset-slug inventory --dataset-name Inventory \
+  | python3 -c 'import sys,json; print(json.load(sys.stdin)["dataset_id"])')
+docker compose exec -T api dataguard ingest --dataset-id "$DATASET_ID" \
+  --file /tmp/inventory.csv --mapping /tmp/mapping.json --feed-mode full
+```
+
+The result contains a submission ID, SHA-256, 4 staged rows, 1 blank row, 1 invalid row, 2 conversion findings, and an unmapped `Note` header. Inspect the stored report:
+
+```sh
+docker compose exec -T api dataguard report --submission-id SUBMISSION_UUID
+# For synthetic data only, add --include-values to inspect normalized records.
+```
+
+For native development, run the equivalent commands with `uv run --locked dataguard` from `backend/` and paths relative to that directory. Use the same DB settings as the API and explicitly configure `DATAGUARD_STORAGE_DIR` if needed.
+
+### Input and mapping contract
+
+- CSV: UTF-8 with optional BOM, comma delimiter, header on the first physical row. Quoted fields may span lines; diagnostics use the record's starting physical line.
+- XLSX: header on worksheet row 1; if the workbook has multiple sheets, include its exact name as `"sheet"` in the mapping JSON. Macros and external links are unsupported. Mapping references trimmed, case-sensitive, distinct text headers; every mapped header must exist. Unmapped headers are reported.
+- Each mapping entry has `source`, `target`, `kind` (string, integer, decimal, date, boolean), and optional `nullable` (false by default). Duplicate sources or targets are rejected.
+- Strings preserve exact nonblank text, including leading zeros and whitespace. Numeric XLSX identifiers are flagged rather than guessed from display formats. Integers are signed 64-bit; decimals are fixed-point JSON strings (up to 38 digits and 12 decimal places); dates use ISO YYYY-MM-DD or Excel date cells; booleans accept true/false or 1/0. Excel numeric cells may already have been rounded by the spreadsheet application; DataGuard cannot recover lost digits.
+- Mapped XLSX formulas and Excel error cells produce findings, never evaluated values. CSV values are treated as literal text; any future spreadsheet export must handle formula injection separately.
+- Bounds: 10 MiB source, 25,000 scanned data rows, 256 columns, 500,000 table cells, 32,768 characters per cell, 20 million expanded text characters. XLSX ZIP entries and expanded size are capped at 512 and 80 MiB; parsing uses protected XML and never extracts files.
+- Structural errors reject the entire input; row conversion errors are staged as null plus field-level findings. Reports omit normalized values by default. These are conversion findings rather than business validation/approval decisions.
+- Original bytes are content-addressed by SHA-256 in the storage volume. Repeated submissions keep distinct provenance while identical bytes share storage. A DB rollback may leave an unreferenced original; automated retention/reconciliation is deferred. Full/delta is only recorded at this stage, not applied to accepted snapshots.
 
 ## Verification
 
@@ -92,7 +127,7 @@ npm run build
 
 ## Scope and safety
 
-- No business-data endpoints, upload pipeline, authentication, role management, schedulers, or approval service are implemented yet.
+- Local CLI ingestion and staging are implemented. No remote uploads, business-data HTTP endpoints, authentication, role management, schedulers or approval service are implemented yet.
 - The schema enforces same-dataset lineage and basic result/approval integrity; future service code must enforce lifecycle transitions, version immutability, and atomic acceptance.
 - Ports are bound to loopback; do not expose this development stack directly to the public internet or use it for real customer data yet.
 - See [architecture](docs/architecture.md), [verification](docs/verification.md), [contributing](CONTRIBUTING.md), and [security](SECURITY.md).

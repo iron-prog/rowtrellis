@@ -1,0 +1,8 @@
+{
+  "columns": [
+    {"source": "SKU", "target": "sku", "kind": "string"},
+    {"source": "Unit price", "target": "price", "kind": "decimal"},
+    {"source": "Stock", "target": "stock", "kind": "integer"},
+    {"source": "Updated", "target": "updated", "kind": "date"}
+  ]
+}
