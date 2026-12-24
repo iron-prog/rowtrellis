@@ -1,6 +1,6 @@
-# DataGuard — Phase 8
+# DataGuard — Phase 9
 
-DataGuard is a working name for a self-hosted supplier data validation and approval platform. The current local-development release supports CSV/XLSX ingestion, immutable contracts, business validation, historical comparison, explicit approval and immutable accepted snapshot history. Its foundation includes a versioned PostgreSQL schema, authenticated FastAPI REST API, interactive React customer dashboard, durable PostgreSQL processing queue, workers and recurring schedules, locked dependencies, Docker Compose and CI. It is a local-development MVP, not a production deployment.
+DataGuard is a working name for a self-hosted supplier data validation and approval platform. The current local-development release supports CSV/XLSX ingestion, immutable contracts, business validation, historical comparison, explicit approval and immutable accepted snapshot history. Its foundation includes a versioned PostgreSQL schema, authenticated FastAPI REST API, interactive React customer dashboard, durable PostgreSQL processing queue, workers and recurring schedules, locked dependencies, Docker Compose and CI. Phase 9 adds an independent single-host production deployment candidate with TLS, restricted database roles, protected monitoring and a verified backup/restore design. Public deployment and independent security review remain release gates.
 
 ## Start with Docker
 
@@ -25,6 +25,20 @@ Sign in with your existing provisioned DataGuard username and password. Use the 
 Long-running uploads, validation, comparison and approval now use durable background jobs. Open **Jobs** to monitor work, cancel unclaimed jobs or configure recurring validation and comparison schedules as an administrator. Schedules never accept snapshots automatically. For a synthetic end-to-end test, run `python3 scripts/demo-jobs.py --restart-worker` (omit the option when other local jobs are running). See [background processing and operations](docs/processing.md).
 
 Stop without deleting data using `docker compose down`. Do **not** add `-v` unless you intend to delete the local database and files. Changing the Postgres password in `.env` after a named volume is initialized does not automatically change the database role password.
+
+## Production deployment candidate
+
+The production stack is separate from the development project and uses fresh volumes. Do not overlay Compose files or reuse development credentials.
+
+```sh
+cp .env.production.example .env.production
+python3 scripts/production.py init-secrets --self-signed --host localhost
+python3 scripts/production.py preflight --host localhost
+docker compose --env-file .env.production -f compose.production.yaml up -d --build
+curl --fail --cacert production-secrets/tls-cert.pem https://localhost:8443/api/health/processing
+```
+
+The local test certificate is not publicly trusted. See the [production runbook](docs/production.md) for real certificate installation, admin provisioning, monitoring, maintenance backups, fresh-target recovery and release gates. Run `./scripts/smoke-production.sh` to test an isolated disposable deployment and restore; it does not operate on development volumes.
 
 ## Local development (without application containers)
 
@@ -229,9 +243,9 @@ npm run build
 
 ## Scope and safety
 
-- Local CLI ingestion, staging, contract publishing, business validation, comparison, approval/rejection and snapshot history are implemented. The same engines are accessible through authenticated workspace-scoped REST endpoints. The interactive dashboard and durable background jobs are implemented; production hardening remains deferred.
+- Local CLI ingestion, staging, contract publishing, business validation, comparison, approval/rejection and snapshot history are implemented. The same engines are accessible through authenticated workspace-scoped REST endpoints. The interactive dashboard, durable background jobs and separate TLS production deployment candidate are implemented.
 - The service and database enforce same-dataset lineage, review rules, atomic snapshot acceptance and forward-only heads for Phase 5 versions. Database administrators remain trusted; Phase 6 adds application-layer authorization; database administrators and the local CLI are trusted.
-- Ports are bound to loopback; do not expose this development stack directly to the public internet or use it for real customer data yet.
+- Development ports are bound to loopback. The separate production stack also binds to loopback by default; public deployment requires the release gates in the production runbook. Neither stack has undergone independent penetration or load testing.
 - See [architecture](docs/architecture.md), [verification](docs/verification.md), [contributing](CONTRIBUTING.md), and [security](SECURITY.md).
 
 Apache-2.0. The project name is provisional.

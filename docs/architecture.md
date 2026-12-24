@@ -158,3 +158,14 @@ trusted. See [auth-api.md](auth-api.md).
 ## Phase 8 processing
 
 The same domain services are executed in a separate worker process using durable PostgreSQL jobs. Admission, leases, retries, account/role rechecks and atomic job/domain commits preserve workspace isolation and accepted snapshot semantics. A separate scheduler prepares received submissions for human review. See [processing reliability and operations](processing.md).
+
+## Phase 9 production boundary
+
+The separate production Compose project adds a TLS edge with a restricted
+same-origin API proxy, a private database network, dedicated migration owner
+and runtime database role, mounted distinct secrets, bounded containers and
+authenticated aggregate Prometheus monitoring. Production and development
+volumes remain independent. A maintenance backup captures the database and
+verified referenced originals; restoration requires fresh isolated volumes and
+invalidates restored sessions and process heartbeats. See the
+[production runbook](production.md) for operations and limits.

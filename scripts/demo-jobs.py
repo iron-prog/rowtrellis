@@ -5,6 +5,7 @@ import argparse
 import base64
 import json
 import secrets
+import ssl
 import subprocess
 import time
 from datetime import UTC, datetime, timedelta
@@ -27,20 +28,39 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--native", action="store_true", help="Use native uv CLI and direct API")
     parser.add_argument("--base-url", help="Loopback API URL including /v1")
+    parser.add_argument("--production", action="store_true", help="Test an isolated TLS Compose deployment")
+    parser.add_argument("--env-file", type=Path, default=ROOT / ".env.production")
+    parser.add_argument("--project", default="dataguard-production")
+    parser.add_argument("--ca-file", type=Path, help="Trust the test certificate without disabling TLS verification")
     parser.add_argument("--restart-worker", action="store_true",
                         help="Stop/start the local Compose worker to verify durable queued work")
     args = parser.parse_args()
+    if args.native and args.production:
+        parser.error("Choose native or production Compose mode")
     if args.native and args.restart_worker:
         parser.error("--restart-worker requires local Compose")
     base = (args.base_url or (
+        "https://localhost:8443/api/v1" if args.production else
         "http://127.0.0.1:8000/v1" if args.native else "http://127.0.0.1:8080/api/v1"
     )).rstrip("/")
     url = urllib.parse.urlsplit(base)
-    if url.scheme != "http" or url.hostname != "127.0.0.1" or url.username or url.password:
-        parser.error("Use a local http://127.0.0.1 URL")
-    opener = urllib.request.build_opener(NoRedirect(), urllib.request.ProxyHandler({}))
+    if (url.scheme != ("https" if args.production else "http")
+        or url.hostname not in ({"localhost", "127.0.0.1"} if args.production else {"127.0.0.1"})
+        or url.username or url.password or url.query or url.fragment
+        or url.path not in {"/v1", "/api/v1"}):
+        parser.error("Use the appropriate local API URL")
+    handlers = [NoRedirect(), urllib.request.ProxyHandler({})]
+    compose = ["docker", "compose"]
+    if args.production:
+        from production import Compose
+        if args.ca_file is None:
+            parser.error("Production smoke requires a trusted CA/certificate file")
+        context = ssl.create_default_context(cafile=str(args.ca_file))
+        handlers.append(urllib.request.HTTPSHandler(context=context))
+        compose = Compose(args.env_file.resolve(), args.project).command
+    opener = urllib.request.build_opener(*handlers)
     cli = ["uv", "run", "--locked", "dataguard"] if args.native else [
-        "docker", "compose", "exec", "-T", "api", "dataguard"
+        *compose, "exec", "-T", "api", "dataguard"
     ]
     cwd = ROOT / "backend" if args.native else ROOT
 
@@ -149,7 +169,7 @@ def main():
         key = str(uuid4())
         restarting = args.restart_worker and version == 1
         if restarting:
-            subprocess.run(["docker", "compose", "stop", "worker"], cwd=ROOT, check=True)
+            subprocess.run([*compose, "stop", "worker"], cwd=ROOT, check=True)
         try:
             job = enqueue(upload, key=key)
             assert enqueue(upload, key=key)["job_id"] == job["job_id"]
@@ -157,7 +177,7 @@ def main():
                 assert fetch_job(job["job_id"])["status"] == "queued"
         finally:
             if restarting:
-                subprocess.run(["docker", "compose", "start", "worker"], cwd=ROOT, check=True)
+                subprocess.run([*compose, "start", "worker"], cwd=ROOT, check=True)
         submission = finish(job)["submission_id"]
         task = {"kind": "process", "submission_id": submission, "contract_id": contract}
         delayed = enqueue(task, at=(datetime.now(UTC) + timedelta(minutes=10)).isoformat())

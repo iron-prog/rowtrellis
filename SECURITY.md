@@ -1,8 +1,8 @@
 # Security scope
 
-DataGuard Phase 8 is a local-development platform with authenticated REST
-operations. Do not expose this stack to the public internet or use real customer
-data yet. Report vulnerabilities privately to the repository owner; never include
+DataGuard Phase 9 has a separate single-host production deployment candidate.
+Do not expose the development stack publicly; complete the production release
+gates before using sensitive customer data. Report vulnerabilities privately to the repository owner; never include
 credentials or customer data in public issues.
 
 - Passwords are salted PBKDF2-HMAC-SHA256 hashes (600,000 rounds). Session tokens
@@ -28,16 +28,23 @@ credentials or customer data in public issues.
   review rules, snapshot consistency and forward-only heads. Database owners,
   local CLI callers and storage administrators are trusted: no RLS or
   tamper-proof external audit. Stored bytes and JSONB can contain sensitive data.
-  DB URLs/passwords come from environment settings and query parameters are
-  hidden in SQLAlchemy logging. Never log bearer tokens, credentials or source
+  Development DB credentials come from local environment settings; production
+  mandates mounted secret files. SQLAlchemy hides query parameters. Never log bearer tokens, credentials or source
   values in clients.
-- Compose binds ports to loopback and shares a development DB role between
-  migration/runtime. Before production, add TLS, least-privilege DB roles,
-  network restrictions, secrets management, MFA or external SSO, distributed
-  throttling/quotas, dedicated worker resource isolation, retention/reconciliation,
-  backup/restore, monitoring and independent security review. This is not a
-  production security assessment.
+- Development Compose shares a DB role for migration/runtime. Separate production
+  Compose terminates TLS at a restricted nginx proxy, isolates DB networking,
+  separates migration ownership and runtime DML, disables interactive API docs,
+  mounts distinct credentials, limits container resources and rate-limits requests.
+  Operational metrics require a dedicated bearer secret and are not routed through
+  the public proxy. Backups include database and verified referenced originals;
+  host-protected backup bytes are not encrypted or signed by DataGuard.
+- Remaining release gates: trusted TLS certificate and firewall, encrypted offsite
+  backups and recovery testing, configured alert delivery, independent dependency,
+  container image and penetration review, load/capacity testing, retention policy,
+  MFA/SSO as required and distributed quotas for a multi-host deployment. This is
+  not a security certification. The database runtime role has broad application
+  DML; application authorization is the workspace isolation boundary.
 
 - Queued jobs hold bounded upload bytes and immutable intent in PostgreSQL; authorization is checked again at execution, and raw payloads and leases are never exposed in job metadata. Terminal writes clear queued bytes logically, not from backups or WAL. Recurring schedules never approve.
 
-See [authorization and deployment limits](docs/auth-api.md) and [processing reliability](docs/processing.md).
+See [production runbook](docs/production.md), [authorization and deployment limits](docs/auth-api.md) and [processing reliability](docs/processing.md).

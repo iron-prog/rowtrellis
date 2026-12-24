@@ -8,12 +8,20 @@ from dataguard.config import Settings
 
 
 def build_engine(settings: Settings) -> Engine:
+    connect_args: dict[str, int | str] = {"connect_timeout": settings.db_connect_timeout}
+    if settings.mode == "production" and settings.db_user == "dataguard_app":
+        connect_args["options"] = (
+            f"-c statement_timeout={settings.db_statement_timeout_seconds * 1000} "
+            f"-c lock_timeout={settings.db_lock_timeout_seconds * 1000} "
+            "-c idle_in_transaction_session_timeout="
+            f"{settings.db_idle_transaction_timeout_seconds * 1000}"
+        )
     return create_engine(
         settings.sqlalchemy_url(),
         pool_pre_ping=True,
-        connect_args={"connect_timeout": settings.db_connect_timeout},
-        pool_size=5,
-        max_overflow=2,
+        connect_args=connect_args,
+        pool_size=settings.db_pool_size,
+        max_overflow=settings.db_max_overflow,
         pool_timeout=3,
         hide_parameters=True,
     )

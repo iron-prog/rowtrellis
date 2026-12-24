@@ -1,0 +1,54 @@
+groups:
+  - name: dataguard
+    rules:
+      - alert: DataGuardMetricsUnavailable
+        expr: up{job="dataguard"} == 0 or absent(up{job="dataguard"})
+        for: 1m
+        labels: {severity: critical}
+        annotations:
+          summary: DataGuard metrics are unavailable
+      - alert: DataGuardDatabaseUnavailable
+        expr: dataguard_database_ready == 0
+        for: 1m
+        labels: {severity: critical}
+        annotations:
+          summary: Database is unavailable or has the wrong schema
+      - alert: DataGuardProcessingUnavailable
+        expr: dataguard_processing_nodes == 0
+        for: 2m
+        labels: {severity: critical}
+        annotations:
+          summary: A worker or scheduler has no fresh heartbeat
+      - alert: DataGuardQueueDelayed
+        expr: dataguard_oldest_due_job_seconds > 300
+        for: 5m
+        labels: {severity: warning}
+        annotations:
+          summary: A due job has waited over five minutes
+      - alert: DataGuardFailedJobs
+        expr: dataguard_jobs_failed_last_hour > 0
+        for: 1m
+        labels: {severity: warning}
+        annotations:
+          summary: A job failed within the last hour; inspect job history
+      - alert: DataGuardStorageUnavailable
+        expr: dataguard_storage_ready == 0
+        for: 1m
+        labels: {severity: critical}
+        annotations:
+          summary: Original-file storage is unavailable
+      - alert: DataGuardStorageLow
+        expr: dataguard_storage_available_bytes / dataguard_storage_capacity_bytes < 0.15
+        for: 5m
+        labels: {severity: warning}
+        annotations:
+          summary: Original-file storage has less than 15 percent free
+      - alert: DataGuardHighServerErrorRatio
+        expr: |
+          (sum(rate(dataguard_http_requests_total{status_class="5xx"}[5m]))
+          / clamp_min(sum(rate(dataguard_http_requests_total[5m])), 0.001) > 0.05)
+          and sum(rate(dataguard_http_requests_total[5m])) > 0.1
+        for: 5m
+        labels: {severity: warning}
+        annotations:
+          summary: More than five percent of API responses are server errors

@@ -17,3 +17,7 @@ data/
 *.log
 .DS_Store
 .dashboard-qa/
+!.env.production.example
+production-secrets/
+backups/
+restore-secrets/

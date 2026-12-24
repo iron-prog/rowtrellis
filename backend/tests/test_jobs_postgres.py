@@ -506,3 +506,37 @@ raise SystemExit(1)
     assert detail(c, w, t["viewer"], job)["attempts"] == 2
     with e.connect() as conn:
         assert conn.scalar(select(func.count()).select_from(Submission)) == 1
+
+
+def test_production_metrics_and_original_archive_real_database(setup, pg, tmp_path):
+    from io import BytesIO
+
+    from dataguard.operations.metrics import operational_rows
+    from dataguard.operations.storage import (
+        check_originals,
+        export_originals,
+        references,
+        restore_originals,
+    )
+
+    c, e, _, w, _, t, ds, _, cfg = context(setup, pg, tmp_path)
+    finished = queued(c, w, t["writer"], upload(ds))
+    assert work(e, cfg, finished) == "succeeded"
+    queued(c, w, t["writer"], upload(ds))
+    rows = "\n".join(operational_rows(e, tmp_path))
+    assert "dataguard_database_ready 1" in rows
+    assert 'dataguard_jobs{status="succeeded"} 1' in rows
+    assert 'dataguard_jobs{status="queued"} 1' in rows
+    assert "dataguard_storage_ready 1" in rows
+    assert 'dataguard_processing_nodes{kind="worker"} 0' in rows
+    assert str(w) not in rows and ds not in rows
+    with e.connect() as conn:
+        expected = references(conn)
+    assert len(expected) == 1
+    archive = BytesIO()
+    export_originals(tmp_path, expected, archive)
+    destination = tmp_path / "restore"
+    destination.mkdir()
+    archive.seek(0)
+    restore_originals(destination, expected, archive)
+    check_originals(destination, expected)

@@ -8,6 +8,15 @@ from pathlib import Path
 from dataguard.ingestion.types import IngestionError, PreparedFile
 
 
+def sync_directory(path: Path) -> None:
+    """Persist directory entries as well as file contents before DB commit."""
+    fd = os.open(path, os.O_RDONLY | os.O_DIRECTORY)
+    try:
+        os.fsync(fd)
+    finally:
+        os.close(fd)
+
+
 def store_original(root: Path, prepared: PreparedFile) -> str:
     digest = hashlib.sha256(prepared.data).hexdigest()
     if digest != prepared.sha256:
@@ -35,6 +44,10 @@ def store_original(root: Path, prepared: PreparedFile) -> str:
                     raise IngestionError(
                         "storage_conflict", "Stored original differs from checksum"
                     ) from None
+        # The digest link and newly created parent directories must survive a crash.
+        sync_directory(destination.parent)
+        sync_directory(destination.parent.parent)
+        sync_directory(root)
         return key
     except OSError:
         raise IngestionError("storage_error", "Could not preserve original file") from None

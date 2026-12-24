@@ -265,3 +265,27 @@ environment:
   new Jobs and Schedules pages. CI runs the asynchronous smoke with an
   actual Compose worker stop/start, repeats it after a DB restart, and
   exercises the extended dashboard browser smoke.
+
+## Phase 9 — production hardening, deployment and monitoring
+
+- Full native PostgreSQL regression: 392 backend tests passed, 93.32%
+  branch-aware coverage (90% required). Frontend: 34 tests, TypeScript check
+  and production Vite build passed. Ruff and strict mypy passed.
+- Native production-mode API, worker and scheduler processed the synthetic
+  full/delta lifecycle with explicit approval, two accepted snapshots, eight
+  successful jobs and two cancellations. Metrics authentication and disabled
+  docs were checked. Actual PostgreSQL runtime credentials were denied schema
+  creation, migration-marker writes and assumption of the migration owner.
+- Native PostgreSQL dump/restore into a separate initialized database with
+  fresh credentials matched complete-row fingerprints for snapshots, snapshot
+  records, approvals, dataset heads, jobs and submissions. File archive
+  handling, manifest integrity/tampering and production configuration guardrails
+  have dedicated tests.
+- The schema remains revision 0007. No destructive migration or development
+  volume changes are required.
+- Docker was unavailable in this verification environment. The native service
+  drill is not a Docker/nginx/Prometheus end-to-end result. Run the new
+  `scripts/smoke-production.sh` on Docker or CI to validate the actual edge,
+  monitoring and recovery orchestration. The online dependency audit and real
+  host TLS/firewall, alert delivery, image security and load/penetration tests
+  are separate release gates. See [production runbook](production.md).
