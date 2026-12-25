@@ -184,6 +184,28 @@ RowTrellis was developed under the name DataGuard. The `dataguard` CLI,
 `DATAGUARD_*` environment variables, Compose project names and stored database
 identities intentionally remain compatible; see [branding](docs/branding.md).
 
+## Contributions welcome
+
+RowTrellis is an open-source project, and contributors of all experience
+levels are welcome. We value thoughtful, maintainable improvements over
+large changes without a clear user need.
+
+Good areas to contribute include:
+
+- Parser and validation correctness, including spreadsheet edge cases.
+- Dashboard accessibility, usability and responsive layouts.
+- Test coverage, documentation and reproducible examples.
+- Reliability, deployment tooling and performance measurements.
+
+Start by checking the [open issues](https://github.com/iron-prog/rowtrellis/issues)
+and discussing your proposed change before implementation. Read the
+[contributing guide](CONTRIBUTING.md), use synthetic data, and include tests
+for changed behaviour. Report security issues privately through the
+[security policy](SECURITY.md).
+
+Maintainer and committer responsibilities are earned through sustained,
+reviewed contributions and community trust.
+
 ## License
 
 [Apache License 2.0](LICENSE). See [Contributing](CONTRIBUTING.md) and
