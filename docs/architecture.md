@@ -1,5 +1,9 @@
 # RowTrellis architecture
 
+![System architecture](images/architecture/system.svg)
+
+See the [database model](data-model.md), [review workflow](workflow.md), and [deployment topology](production.md).
+
 ## Decisions
 
 - Modular monolith; Python/FastAPI backend, React/Vite frontend, PostgreSQL 16 and local file volume.
@@ -30,6 +34,7 @@
 | accounts | Local identities, salted password hashes and login failure counters |
 | workspace_members | Per-workspace identity and role |
 | auth_sessions | Digests of revocable expiring bearer tokens |
+| workspace_invitations | Expiring, revocable, single-use enrollment code digests |
 | processing_jobs | Durable intent, claim lease, retry budget, deduplication and result receipt |
 | job_schedules | Per-dataset recurring checks, owner, cadence and dispatch status |
 | processing_nodes | Worker/scheduler readiness heartbeats |
@@ -130,9 +135,13 @@ direct rewinds through the application. The Phase 5 migration preserves legacy
 history without inventing provenance; downgrade refuses to remove real new
 decisions. See [approval.md](approval.md).
 
-## Remaining decisions
+## Operational boundaries
 
-Auth, secure uploads, storage retention/reconciliation, task processing, and data access endpoints are deliberately absent. We will add a worker only when real processing time and operational needs justify it. No third-party AI or cloud data transmission is needed for this core.
+The upload, authentication, workspace authorization, durable processing and
+data-access paths are implemented. Local file storage and logical workspace
+quotas are not physical disk quotas or a managed object store. Backups, capacity
+planning, recovery drills, retention decisions and customer-specific acceptance
+remain operator responsibilities. No third-party AI service is required.
 
 ## Phase 6 access boundary
 

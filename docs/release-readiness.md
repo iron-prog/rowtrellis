@@ -86,3 +86,15 @@ performance tradeoff, not an O(page-size) read guarantee.
 
 Do not make production, compliance, uptime or security guarantees from a
 green unit test suite alone.
+
+
+## Public repository documentation gate
+
+- Run `python3 scripts/verify-docs.py --release` after
+  [capturing actual synthetic screenshots](capture-screenshots.md).
+- Review each screenshot for legibility and absence of credentials/customer
+  data, confirm the [ER inventory](data-model.md) matches the ORM, and review
+  the system, workflow and production diagrams.
+- Review the staged changes and scan repository history for secrets before
+  changing visibility. A public repository and a pilot deployment are separate
+  decisions.

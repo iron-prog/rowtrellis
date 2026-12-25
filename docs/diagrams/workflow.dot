@@ -1,0 +1,35 @@
+digraph Workflow {
+  graph [rankdir=TB, bgcolor="#ffffff", pad=0.25, nodesep=0.35, ranksep=0.48, fontname="Arial", label="RowTrellis  |  Supplier data acceptance", labelloc=t, fontsize=22, fontcolor="#12323b"];
+  node [shape=box, style="rounded,filled", color="#99bdb8", fillcolor="#eaf6f3", fontname="Arial", fontsize=13, fontcolor="#12323b", margin="0.18,0.12"];
+  edge [color="#507e83", fontname="Arial", fontsize=11, fontcolor="#34555b", arrowsize=0.75];
+  contract [label="Admin: publish versioned contract"];
+  upload [label="Contributor: upload, map & normalize"];
+  validate [label="Validate incoming rows"];
+  valid [shape=diamond,label="Blocking errors?",fillcolor="#fff5df"];
+  compare [label="Compare against captured accepted head\nFull replacement / delta upsert"];
+  project [label="Validate entire projected dataset"];
+  allowed [shape=diamond,label="Projection blocked?",fillcolor="#fff5df"];
+  review [label="Reviewer: inspect evidence\nAcknowledge warnings + note"];
+  decision [shape=diamond,label="Approve?",fillcolor="#fff5df"];
+  fresh [shape=diamond,label="Evidence still current?",fillcolor="#fff5df"];
+  refresh [label="Refresh and rerun validation / comparison",fillcolor="#fff5df"];
+  correct [label="Reject with reason or correct source\nAccepted head unchanged",fillcolor="#fcebea",color="#cb9694"];
+  accepted [label="Atomic acceptance\nDecision + snapshot + new head + audit",fillcolor="#c8eadc",color="#509c85"];
+  export [label="Accepted history & JSON / CSV export"];
+  contract -> validate;
+  upload -> validate;
+  {rank=same; contract; upload}
+  validate -> valid;
+  valid -> compare [label="No"];
+  valid -> correct [label="Yes"];
+  compare -> project -> allowed;
+  allowed -> review [label="No"];
+  allowed -> correct [label="Yes"];
+  review -> decision;
+  decision -> correct [label="Reject"];
+  decision -> fresh [label="Approve"];
+  fresh -> refresh [label="No"];
+
+  fresh -> accepted [label="Yes"];
+  accepted -> export;
+}

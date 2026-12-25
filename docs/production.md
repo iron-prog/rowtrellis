@@ -1,5 +1,9 @@
 # Production deployment and operational runbook
 
+![Production deployment topology](images/architecture/deployment.svg)
+
+The diagram shows the intended single-host Compose topology; public ingress and trusted TLS require explicit operator configuration.
+
 Phase 9 introduced a separate, single-host deployment candidate. Phase 10 (0.10.0)
 adds customer invitations in the additive migration `20261224_0008`. Existing
 datasets and accounts are unchanged.

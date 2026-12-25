@@ -1,0 +1,23 @@
+digraph System {
+  graph [rankdir=TB, bgcolor="#ffffff", pad=0.28, nodesep=0.45, ranksep=0.65, fontname="Arial", label="RowTrellis  |  System architecture", labelloc=t, fontsize=22, fontcolor="#12323b"];
+  node [shape=box, style="rounded,filled", color="#99bdb8", fillcolor="#eaf6f3", fontname="Arial", fontsize=13, fontcolor="#12323b", margin="0.18,0.12"];
+  edge [color="#507e83", fontname="Arial", fontsize=11, fontcolor="#34555b", arrowsize=0.75];
+  user [label="Operations team\nCSV / XLSX • Reviewer decisions",fillcolor="#d7f0e8"];
+  web [label="nginx + React dashboard\nSame-origin /api proxy"];
+  api [label="FastAPI REST API\nSession • role • workspace boundary"];
+  worker [label="Background worker\nIngest · validate · compare · approve"];
+  scheduler [label="Scheduler\nEnqueue checks; never approve"];
+  cli [label="Trusted local CLI\nEnrollment & administration"];
+  pg [shape=cylinder,label="PostgreSQL 16\nBusiness state • durable job queue\nAccepted snapshots • audit",fillcolor="#d7f0e8"];
+  files [shape=cylinder,label="Shared file volume\nContent-addressed originals",fillcolor="#d7f0e8"];
+  user -> web;
+  web -> api [label="HTTP / JSON"];
+  api -> pg [dir=both,label="Transactions • enqueue • reports"];
+  worker -> pg [dir=both,label="Claim / commit jobs"];
+  scheduler -> pg [label="Enqueue checks"];
+  cli -> pg [label="Admin transactions"];
+  api -> files [label="Store / preview"];
+  worker -> files [label="Read originals"];
+  {rank=same; cli; api; worker; scheduler}
+  {rank=same; files; pg}
+}

@@ -1,0 +1,79 @@
+{
+  "source": "isolated synthetic browser acceptance",
+  "journeys": {
+    "dashboard_snapshot_version": 3,
+    "onboarding_snapshot_version": 1
+  },
+  "screenshots": [
+    {
+      "file": "dashboard.png",
+      "width": 1440,
+      "height": 1000,
+      "bytes": 124789,
+      "sha256": "ed688e0248050aadf4912bea2e56bc3b7effe52d5180350a5c24c9dabc2866e8"
+    },
+    {
+      "file": "mapping.png",
+      "width": 1440,
+      "height": 1433,
+      "bytes": 148278,
+      "sha256": "77f9b56c477721ce7f949f6374241fc1588fc172662638f9fc91f3951d165c95"
+    },
+    {
+      "file": "validation.png",
+      "width": 1440,
+      "height": 2162,
+      "bytes": 202997,
+      "sha256": "6734d0ffa4e2ef96cb333996b52463ebf63797d6b70cbda16acbbc7792dc6ac7"
+    },
+    {
+      "file": "comparison.png",
+      "width": 1136,
+      "height": 871,
+      "bytes": 71841,
+      "sha256": "f4a2663b00e8d498a7d4c1cb189fb13e1241212547d413ecfd24eea7fac98763"
+    },
+    {
+      "file": "snapshots.png",
+      "width": 1440,
+      "height": 2010,
+      "bytes": 202186,
+      "sha256": "184535092d9427ea65bd31e050561cf492aa9ebb8d43b5d089925410196fa228"
+    },
+    {
+      "file": "jobs.png",
+      "width": 1440,
+      "height": 1989,
+      "bytes": 285077,
+      "sha256": "62233b05f634e3ac8408130cc5950a58bb5840dad8838288f25f4feaac807385"
+    },
+    {
+      "file": "schedules.png",
+      "width": 1440,
+      "height": 1004,
+      "bytes": 107772,
+      "sha256": "e505ae940a1122b60106a15e4a3ac0bd608f2025b79009513e8aa245095c3d97"
+    },
+    {
+      "file": "getting-started.png",
+      "width": 1440,
+      "height": 1378,
+      "bytes": 162801,
+      "sha256": "6862d7b924af6397e378de5070ca117a14eca3b1a097c250ed8e22cac2c6769b"
+    },
+    {
+      "file": "onboarding-complete.png",
+      "width": 1440,
+      "height": 1563,
+      "bytes": 174958,
+      "sha256": "959d5cd1ec2cb4cd8e334b1f0a7a9c91bfe663b16a6ea04961a81d1546dca6b8"
+    },
+    {
+      "file": "mobile.png",
+      "width": 390,
+      "height": 844,
+      "bytes": 54236,
+      "sha256": "1f3b29933d091fed288709275b01513cf8590543795fdcec87d8a5e6fa4d579f"
+    }
+  ]
+}

@@ -49,6 +49,11 @@ jobs:
         run: |
           uv run --locked ruff check src tests migrations
           uv run --locked ruff format --check src tests migrations
+      - name: Verify documentation schema and assets
+        run: |
+          uv run --locked python ../scripts/generate-data-model.py --check
+          python3 ../scripts/verify-docs.py
+          python3 -m unittest discover -s ../scripts -p test_docs.py
       - name: Type check
         run: uv run --locked mypy
       - name: Test with PostgreSQL

@@ -1,84 +1,130 @@
-# RowTrellis
+<p align="center">
+  <img src="docs/images/branding/rowtrellis-logo.svg" alt="RowTrellis" width="420">
+</p>
 
-<img src="frontend/public/brand/rowtrellis-mark.svg" alt="" width="76" height="76" />
+<h3 align="center">Validate. Compare. Approve.</h3>
 
-**Validate. Compare. Approve.**
+<p align="center">
+  Supplier spreadsheet quality and approval, before the data reaches your business.
+</p>
 
-Catch supplier data problems before they become business data problems.
+<p align="center">
+  <a href="https://github.com/iron-prog/rowtrellis/actions/workflows/ci.yml"><img src="https://github.com/iron-prog/rowtrellis/actions/workflows/ci.yml/badge.svg" alt="CI status"></a>
+  <a href="LICENSE">Apache-2.0</a> · <a href="CHANGELOG.md">v0.10.1</a> · <a href="docs/release-readiness.md">Pilot release candidate</a>
+</p>
 
-RowTrellis is a self-hosted supplier spreadsheet quality and approval platform.
-It gives inventory and operations teams a controlled way to validate incoming
-CSV/XLSX files, see changes against the last accepted dataset, resolve issues,
-and publish a verified version for downstream use.
+## Why RowTrellis?
 
-**Current version:** 0.10.1 — pilot release candidate. Not a hosted service or a
-claim of independently audited production readiness.
+Recurring supplier spreadsheets can contain malformed prices, duplicate keys,
+missing records or unexpected inventory changes. Manually comparing each new
+file with yesterday's spreadsheet makes mistakes hard to detect and decisions
+hard to trace.
 
-RowTrellis is the product name previously used as DataGuard during development.
-Upgrade existing installations without renaming their database, Compose project,
-volumes or CLI. See [branding and upgrade compatibility](docs/branding.md).
+RowTrellis is a self-hosted workspace for inventory and operations teams. It
+turns incoming CSV and XLSX files into typed, validated proposals, shows how they
+differ from the last **accepted** dataset, and publishes a new version only
+after an authorized reviewer explicitly approves it. Downstream systems can
+consume the accepted snapshot as JSON or CSV.
 
-## What you can do
+## Product tour
 
-- Define versioned data contracts and map supplier columns into typed fields.
-- Validate a full or delta feed, detect added, modified and removed records,
-  and review warnings and blocking failures.
-- Approve an explicit comparison, preserve immutable accepted history and
-  export approved rows as exact JSON or spreadsheet-oriented CSV.
-- Invite teammates with scoped permissions, monitor durable jobs and schedules,
-  and inspect decisions and audit history.
+<!-- BEGIN GENERATED SCREENSHOTS -->
+
+![RowTrellis workspace overview with synthetic inventory data](docs/images/screenshots/dashboard.png)
+
+![RowTrellis comparison showing changes in a synthetic delta feed](docs/images/screenshots/comparison.png)
+
+Real browser captures from an isolated synthetic inventory workspace.
+[Explore the complete dashboard gallery](docs/screenshots.md).
+
+<!-- END GENERATED SCREENSHOTS -->
+
+## Capabilities
+
+| Capability | What it does |
+| --- | --- |
+| Spreadsheet ingestion | Bounded CSV/XLSX parsing, worksheet selection, column mapping, typed normalization and original-file SHA-256 |
+| Business validation | Versioned data contracts, required/type/range/uniqueness rules, exact severity counts and bounded findings |
+| Historical comparison | Added, modified, removed, unchanged and carried records; before/after evidence and projected-state validation |
+| Human review | Blocking errors prevent acceptance; warnings require acknowledgement and a note; stale proposals must be refreshed |
+| Accepted history | Numbered snapshots, source-row provenance, current head, exact JSON and spreadsheet-oriented CSV export |
+| Team access | Invitation-based onboarding, revocable sessions, workspace-scoped administrator, contributor, reviewer and viewer roles |
+| Durable processing | PostgreSQL jobs, claim leases, retries, cancellation, worker/scheduler readiness and recurring checks |
+| Operations | TLS deployment candidate, health endpoints, aggregate metrics, logical quotas and tested backup/restore procedures |
+
+## From supplier file to accepted data
+
+![Validation, comparison and approval workflow](docs/images/architecture/workflow.svg)
+
+A **full** feed proposes replacement of the accepted dataset; absent records
+become removals. A **delta** feed upserts incoming keys and carries omitted
+records forward. Neither a successful validation nor a scheduled check
+automatically accepts data. Approval rechecks evidence and the current head
+before committing a new snapshot.
+
+See the [workflow guide](docs/workflow.md) for failure paths and decision rules.
 
 ## Architecture
 
-```mermaid
-flowchart LR
-  A[Supplier CSV / XLSX] --> B[React dashboard]
-  B --> C[FastAPI scoped REST API]
-  C --> D[(PostgreSQL)]
-  C --> E[Durable job queue]
-  E --> F[Worker: normalize, validate, compare]
-  F --> D
-  F --> G[(Content-addressed original files)]
-  D --> H[Explicit approval and immutable snapshot]
-  H --> I[JSON / CSV export]
-  J[Scheduler] --> E
-```
+![RowTrellis system architecture](docs/images/architecture/system.svg)
 
-**Stack:** Python, FastAPI, PostgreSQL, SQLAlchemy, Alembic, React, TypeScript,
-Docker Compose, nginx, Prometheus and GitHub Actions. See
-[architecture](docs/architecture.md), [release gates](docs/release-readiness.md)
-and [verification](docs/verification.md).
+A modular Python backend shares domain services across the authenticated API,
+durable worker and trusted local CLI. PostgreSQL stores business state and the
+job queue; a shared file volume retains content-addressed originals. The React
+dashboard communicates through a same-origin nginx proxy.
 
-## Start with Docker
+| Layer | Technology |
+| --- | --- |
+| Web | React, TypeScript, Vite, nginx |
+| API and domain | Python, FastAPI, Pydantic, SQLAlchemy |
+| Persistence | PostgreSQL 16, Alembic, local file volume |
+| Processing | PostgreSQL durable queue, worker, scheduler |
+| Operations | Docker Compose, Prometheus, GitHub Actions, uv |
 
-Requires Docker Engine/Desktop with Compose v2.
+Explore the [architecture](docs/architecture.md), [database ER diagrams](docs/data-model.md)
+and [production topology](docs/production.md).
+
+## Quick start — local evaluation
+
+Requires Git and Docker Engine/Desktop with Compose v2. Run on a local machine,
+not an internet-facing host. After the repository becomes public it can be
+cloned without repository credentials.
 
 ```sh
-cp .env.example .env
-# Replace POSTGRES_PASSWORD in .env with a strong local value, e.g.:
-openssl rand -hex 24
+git clone https://github.com/iron-prog/rowtrellis.git
+cd rowtrellis
+```
+
+Create .env only for a fresh installation (the command refuses to overwrite an
+existing file):
+
+```sh
+python3 - <<'PY'
+from pathlib import Path
+import secrets
+
+source = Path(".env.example").read_text()
+with Path(".env").open("x") as env:
+    env.write(source.replace("replace-with-a-generated-password", secrets.token_hex(24)))
+PY
 docker compose config --quiet
 docker compose up --build -d
-docker compose ps
-curl -f http://127.0.0.1:8000/health/live
+docker compose ps -a
+```
+
+If port 5432 is already in use, set DATAGUARD_DB_PORT to an available loopback
+port such as 55432 in .env before startup. Wait for the migration to exit
+successfully and for the API, worker and scheduler to become healthy:
+
+```sh
 curl -f http://127.0.0.1:8000/health/ready
 curl -f http://127.0.0.1:8080/api/health/processing
 ```
 
-Open http://127.0.0.1:8080 for the customer dashboard and http://127.0.0.1:8000/docs for the interactive REST API. The one-shot `migrate` service must complete successfully before the API, worker and scheduler start. The API is ready only when the database reports exactly the expected migration revision. If it isn't ready, inspect `docker compose logs migrate api db`. Port overrides are in `.env.example`.
+Open [the local dashboard](http://127.0.0.1:8080) or
+[interactive API documentation](http://127.0.0.1:8000/docs).
 
-Sign in with your existing provisioned RowTrellis username and password. Use the workspace selector to manage suppliers, datasets, contracts, uploads, validation reports, comparisons, approval decisions, snapshot history, members and audit events according to your role. See [the dashboard guide](docs/dashboard.md) for a complete walkthrough and browser smoke test.
-
-Long-running uploads, validation, comparison and approval now use durable background jobs. Open **Jobs** to monitor work, cancel unclaimed jobs or configure recurring validation and comparison schedules as an administrator. Schedules never accept snapshots automatically. For a synthetic end-to-end test, run `python3 scripts/demo-jobs.py --restart-worker` (omit the option when other local jobs are running). See [background processing and operations](docs/processing.md).
-
-Stop without deleting data using `docker compose down`. Do **not** add `-v` unless you intend to delete the local database and files. Changing the Postgres password in `.env` after a named volume is initialized does not automatically change the database role password.
-
-## Customer onboarding (Phase 10)
-
-The trusted installation operator creates a new workspace and a one-time, expiring
-administrator invitation. The recipient activates their own account using the
-dashboard and chooses their password; no shared initial password or public
-registration is required.
+Provision a fresh demo workspace and initial administrator:
 
 ```sh
 docker compose exec -T api dataguard invite-customer \
@@ -86,241 +132,59 @@ docker compose exec -T api dataguard invite-customer \
   --username pilot-admin --display-name "Pilot Administrator"
 ```
 
-The command prints a private activation code once. Send it securely to the intended
-recipient, not in logs or public chat. In the dashboard select **Activate
-invitation**, then sign in with the chosen password. **Getting started** guides
-the customer through the first dataset, contract, full feed, validation,
-comparison and explicitly accepted snapshot. Admins may invite new teammates
-from Members or grant existing accounts access using the existing controls.
-The optional inventory starter includes downloadable synthetic files and example
-rules, never auto-uploaded or auto-approved.
+Use the one-time code printed by the CLI privately in **Activate invitation**,
+choose a password, then sign in. In **Getting started**, choose the inventory
+starter and use the synthetic [example files](examples/README.md) to publish a
+contract, upload a feed, validate, compare and explicitly approve a snapshot.
+Use separate contributor and reviewer accounts to exercise role boundaries.
+See [customer onboarding](docs/customer-onboarding.md).
 
-The factual product overview is available at `/product` on the same host, with
-illustrative data and sign-in access only. It does not collect leads or enable
-public registration. See [customer onboarding](docs/customer-onboarding.md), [pilot launch](docs/pilot-launch.md)
-and [production runbook](docs/production.md). Verify the customer browser journey
-with `python scripts/demo-onboarding.py` from the dashboard QA environment.
-
-## Production deployment candidate
-
-The production stack is separate from the development project and uses fresh volumes. Do not overlay Compose files or reuse development credentials.
-
-```sh
-cp .env.production.example .env.production
-python3 scripts/production.py init-secrets --self-signed --host localhost
-python3 scripts/production.py preflight --host localhost
-docker compose --env-file .env.production -f compose.production.yaml up -d --build
-curl --fail --cacert production-secrets/tls-cert.pem https://localhost:8443/api/health/processing
-```
-
-The local test certificate is not publicly trusted. See the [production runbook](docs/production.md) for real certificate installation, admin provisioning, monitoring, maintenance backups, fresh-target recovery and release gates. Run `./scripts/smoke-production.sh` to test an isolated disposable deployment and restore; it does not operate on development volumes.
-
-## Local development (without application containers)
-
-Python 3.12, uv and Node 22.12+ (or Node 24+) are required. Start a local PostgreSQL 16 database called `dataguard` with a dedicated role; or start only the Compose db service. With a native DB, set the host, port and user as needed. Provide the password in the environment (never commit it).
-
-```sh
-cd backend
-export DATAGUARD_DB_PASSWORD='YOUR_LOCAL_DB_PASSWORD'
-uv sync --locked
-uv run --locked alembic upgrade head
-uv run --locked uvicorn dataguard.api:app --host 127.0.0.1 --port 8000
-```
-
-In a second terminal:
-
-```sh
-cd frontend
-npm ci
-npm run dev
-```
-
-The Vite dev server (http://127.0.0.1:5173) proxies `/api/` to the backend. No CORS relaxation is needed. The backend config also accepts `DATAGUARD_DATABASE_URL` as a secret override using the driver `postgresql+psycopg`.
-
-## Ingest a synthetic supplier file
-
-With the Docker services running and the API healthy, copy the sample files into the API container. These CLI ingestion commands are **trusted local administrative commands**. Authenticated HTTP clients use the Phase 6 endpoint instead.
-
-```sh
-docker compose cp examples/supplier-inventory.csv api:/tmp/inventory.csv
-docker compose cp examples/inventory-mapping.json api:/tmp/mapping.json
-DATASET_ID=$(docker compose exec -T api dataguard init-dataset \
-  --workspace-slug demo --workspace-name Demo \
-  --supplier-name Supplier --dataset-slug inventory --dataset-name Inventory \
-  | python3 -c 'import sys,json; print(json.load(sys.stdin)["dataset_id"])')
-docker compose exec -T api dataguard ingest --dataset-id "$DATASET_ID" \
-  --file /tmp/inventory.csv --mapping /tmp/mapping.json --feed-mode full
-```
-
-The result contains a submission ID, SHA-256, 4 staged rows, 1 blank row, 1 invalid row, 2 conversion findings, and an unmapped `Note` header. Inspect the stored report:
-
-```sh
-docker compose exec -T api dataguard report --submission-id SUBMISSION_UUID
-# For synthetic data only, add --include-values to inspect normalized records.
-```
-
-For native development, run the equivalent commands with `uv run --locked dataguard` from `backend/` and paths relative to that directory. Use the same DB settings as the API and explicitly configure `DATAGUARD_STORAGE_DIR` if needed.
-
-### Input and mapping contract
-
-- CSV: UTF-8 with optional BOM, comma delimiter, header on the first physical row. Quoted fields may span lines; diagnostics use the record's starting physical line.
-- XLSX: header on worksheet row 1; if the workbook has multiple sheets, include its exact name as `"sheet"` in the mapping JSON. Macros and external links are unsupported. Mapping references trimmed, case-sensitive, distinct text headers; every mapped header must exist. Unmapped headers are reported.
-- Each mapping entry has `source`, `target`, `kind` (string, integer, decimal, date, boolean), and optional `nullable` (false by default). Duplicate sources or targets are rejected.
-- Strings preserve exact nonblank text, including leading zeros and whitespace. Numeric XLSX identifiers are flagged rather than guessed from display formats. Integers are signed 64-bit; decimals are fixed-point JSON strings (up to 38 digits and 12 decimal places); dates use ISO YYYY-MM-DD or Excel date cells; booleans accept true/false or 1/0. Excel numeric cells may already have been rounded by the spreadsheet application; RowTrellis cannot recover lost digits.
-- Mapped XLSX formulas and Excel error cells produce findings, never evaluated values. CSV values are treated as literal text; any future spreadsheet export must handle formula injection separately.
-- Bounds: 10 MiB source, 25,000 scanned data rows, 256 columns, 500,000 table cells, 32,768 characters per cell, 20 million expanded text characters. XLSX ZIP entries and expanded size are capped at 512 and 80 MiB; parsing uses protected XML and never extracts files.
-- Structural errors reject the entire input; row conversion errors are staged as null plus field-level findings. Reports omit normalized values by default. These are conversion findings rather than business validation/approval decisions.
-- Original bytes are content-addressed by SHA-256 in the storage volume. Repeated submissions keep distinct provenance while identical bytes share storage. A DB rollback may leave an unreferenced original; automated retention/reconciliation is deferred. Full/delta is only recorded at this stage, not applied to accepted snapshots.
-
-## Validate a submission against a business contract
-
-After ingesting the synthetic CSV above, use the existing dataset ID and the
-submission UUID in the ingestion report. Publish the example contract, validate,
-then retrieve the saved run.
-
-```sh
-docker compose cp examples/inventory-contract.json api:/tmp/contract.json
-CONTRACT_ID=$(docker compose exec -T api dataguard publish-contract \
-  --dataset-id "$DATASET_ID" --file /tmp/contract.json \
-  | python3 -c 'import json,sys; print(json.load(sys.stdin)["contract_id"])')
-docker compose exec -T api dataguard validate \
-  --submission-id SUBMISSION_UUID --contract-id "$CONTRACT_ID"
-docker compose exec -T api dataguard validation-report --run-id RUN_UUID
-```
-
-For the CSV example, the two conversion errors and negative stock produce exactly
-three errors and a `block` outcome. The completed run is persisted; a business
-block is **not** a CLI execution failure. Contract versions and run IDs are
-explicit, and validation does not approve data or change a snapshot.
-
-See the complete [contract and validation specification](docs/validation.md).
-
-## Compare a new supplier feed
-
-Use a full, nonblocked validation as the first proposed reference (or an existing
-accepted snapshot if available). The example files `inventory-baseline.csv`,
-`inventory-next-full.csv` and `inventory-next-delta.csv` demonstrate the
-difference between full replacement and delta upsert.
-
-```sh
-docker compose exec -T api dataguard compare --run-id BASELINE_VALIDATION_UUID
-docker compose exec -T api dataguard compare --run-id NEXT_VALIDATION_UUID \
-  --reference-id BASELINE_COMPARISON_UUID
-docker compose exec -T api dataguard comparison-report --comparison-id COMPARISON_UUID
-```
-
-An explicitly named reference is a preview, not an accepted snapshot. The
-original Phase 2 example contains errors; use the new valid files for comparisons.
-Revalidate any pre-Phase-4 submission to capture its input fingerprint.
-
-See the [historical comparison specification](docs/comparison.md) for a detailed
-description of baseline selection, full/delta rules, digests, privacy, and
-projection validation. A comparison never changes accepted history by itself.
-
-## Phase 5 approval and snapshot management
-
-After reviewing the comparison, a trusted local operator may issue an explicit
-approval or rejection. Approval verifies the latest validation and contract,
-compares against the actual accepted head (not a preview), recomputes evidence
-and atomically writes the decision, versioned snapshot, original row provenance
-and accepted pointer. Rejection is terminal and cannot move the head. Warnings
-require acknowledgement and a note; hard errors cannot be overridden.
-
-```sh
-docker compose exec -T api dataguard review-queue --dataset-id DATASET_UUID
-docker compose exec -T api dataguard approve --comparison-id COMPARISON_UUID --actor operator --note "Reviewed"
-docker compose exec -T api dataguard snapshot-history --dataset-id DATASET_UUID
-docker compose exec -T api dataguard snapshot-head --dataset-id DATASET_UUID
-```
-
-For a complete synthetic demo (fresh dataset; three accepted versions and a rejected stale proposal):
-
-```sh
-./scripts/demo-approval.sh
-```
-
-See [approval and snapshot management](docs/approval.md) for warning
-acknowledgement, rejection, report pagination, stale baseline protection,
-migration and explicit restore semantics. The operator identity is self-reported
-by a trusted local CLI caller, not authenticated.
-
-
-## Phase 6 authenticated REST API
-
-The versioned API exposes the ingestion-to-approval workflow. Start with local
-operator provisioning (there is no public registration or default account):
-
-```sh
-docker compose exec -it api dataguard create-user --username deepak --display-name "Deepak Tiwari"
-# Copy account_id from its JSON response; use an existing workspace slug/name to grant access.
-docker compose exec -T api dataguard bootstrap-workspace \
-  --workspace-slug demo --workspace-name Demo --admin-user-id ACCOUNT_UUID
-```
-
-Open http://127.0.0.1:8000/docs, use `POST /v1/auth/login` to obtain a session,
-then click **Authorize** and enter the returned access token. Alternatively,
-run the complete synthetic HTTP demo (uses separate randomly named accounts and
-workspace, logs sessions out, and retains only synthetic history):
-
-```sh
-python3 scripts/demo-api.py
-```
-
-See [REST API and workspace authorization](docs/auth-api.md) for the API contract,
-roles, provisioning, storage/response bounds, authorization and deployment limits.
+Stop the stack with `docker compose down` to preserve existing volumes.
+Never add `-v` unless deletion of that installation is intended.
 
 ## Verification
 
-Run `./scripts/verify.sh --quick` from the repository root for a reproducible local check without PostgreSQL, or set the dedicated test URL below and run `./scripts/verify.sh` for the full test suite. Docker smoke tests are separate.
+CI checks locked dependencies, lint/format, static types, backend tests against
+PostgreSQL, migrations, frontend tests/build, Compose and deployment smoke
+workflows. Evidence and limitations are recorded in
+[verification](docs/verification.md) and [release readiness](docs/release-readiness.md).
 
 ```sh
-cd backend
-uv sync --locked
-uv run --locked ruff check src tests migrations
-uv run --locked ruff format --check src tests migrations
-uv run --locked mypy
-uv run --locked pytest -m 'not postgres'
-uv run --locked alembic upgrade head --sql
+./scripts/verify.sh --quick
+python3 scripts/verify-docs.py
 ```
 
-To exercise real PostgreSQL constraints, create an **empty, disposable** PostgreSQL database named exactly `dataguard_test`, with a role that can create/drop objects. The tests run upgrade, downgrade and re-upgrade and leave no application tables. Never aim them at a business database. For example, with a local PostgreSQL server where the development role has database creation permission:
+For the full integration suite, configure a separate empty test database as
+described in the [developer guide](docs/developer-guide.md). For browser QA and
+real screenshots, use the [capture script](docs/screenshots.md).
 
-```sh
-createdb -h 127.0.0.1 -U dataguard dataguard_test
-export DATAGUARD_TEST_DATABASE_URL='postgresql+psycopg://dataguard:YOUR_TEST_PASSWORD@127.0.0.1:5432/dataguard_test'
-uv run --locked pytest --cov=dataguard --cov-report=term-missing --cov-fail-under=90
-```
+## Documentation
 
-With the Compose database running, an alternative from the repository root is:
+| Guide | Contents |
+| --- | --- |
+| [Customer onboarding](docs/customer-onboarding.md) · [Dashboard](docs/dashboard.md) | Setup, roles and daily usage |
+| [Architecture](docs/architecture.md) · [Data model](docs/data-model.md) · [Workflow](docs/workflow.md) | Services, relationships and lifecycle |
+| [Validation](docs/validation.md) · [Comparison](docs/comparison.md) · [Approval](docs/approval.md) | Domain semantics and invariants |
+| [REST API and authorization](docs/auth-api.md) · [Processing](docs/processing.md) | Scoped requests and job reliability |
+| [Production runbook](docs/production.md) · [Pilot launch](docs/pilot-launch.md) | Deployment, monitoring, backup/restore and operational checks |
+| [Developer guide](docs/developer-guide.md) · [Contributing](CONTRIBUTING.md) | Local setup, CLI and integration tests |
+| [Security](SECURITY.md) · [Changelog](CHANGELOG.md) | Trust boundaries, reporting and releases |
 
-```sh
-docker compose exec -T db createdb -U dataguard dataguard_test
-# Use your own .env containing a generated, URL-safe hex password.
-set -a; . ./.env; set +a
-export DATAGUARD_TEST_DATABASE_URL="postgresql+psycopg://dataguard:$POSTGRES_PASSWORD@127.0.0.1:${DATAGUARD_DB_PORT:-5432}/dataguard_test"
-./scripts/verify.sh
-unset DATAGUARD_TEST_DATABASE_URL
-```
+## Status and boundaries
 
-Create the disposable database only once. If it already exists, verify it is empty before testing. 
+RowTrellis v0.10.1 is a self-hosted pilot release candidate, not a hosted service
+or a claim of certified or independently audited production security. Workspace
+isolation is enforced by the application, not PostgreSQL row-level security.
+The database administrator and local installation operator are trusted.
+External deployment requires trusted TLS, sufficient capacity, monitoring,
+verified recovery and customer-specific release acceptance. No customer data or
+credentials belong in the public repository.
 
-Otherwise integration tests deliberately skip; **CI provides a clean PostgreSQL service and the explicit test URL**.
+RowTrellis was developed under the name DataGuard. The `dataguard` CLI,
+`DATAGUARD_*` environment variables, Compose project names and stored database
+identities intentionally remain compatible; see [branding](docs/branding.md).
 
-Frontend:
+## License
 
-```sh
-cd frontend
-npm ci
-npm run typecheck
-npm test
-npm run build
-```
-
-## Scope and safety
-
-- Local CLI ingestion, staging, contract publishing, business validation, comparison, approval/rejection and snapshot history are implemented. The same engines are accessible through authenticated workspace-scoped REST endpoints. The interactive dashboard, durable background jobs, separate TLS production deployment candidate and invitation-based customer onboarding are implemented.
-- The service and database enforce same-dataset lineage, review rules, atomic snapshot acceptance and forward-only heads for Phase 5 versions. Database administrators remain trusted; Phase 6 adds application-layer authorization; database administrators and the local CLI are trusted.
-- Development ports are bound to loopback. The separate production stack also binds to loopback by default; public deployment requires the release gates in the production runbook. Neither stack has undergone independent penetration or load testing.
-- See [architecture](docs/architecture.md), [verification](docs/verification.md), [contributing](CONTRIBUTING.md), and [security](SECURITY.md).
-
-Apache-2.0. The project name is provisional.
+[Apache License 2.0](LICENSE). See [Contributing](CONTRIBUTING.md) and
+[Security](SECURITY.md).

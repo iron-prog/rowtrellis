@@ -1,0 +1,37 @@
+digraph ER {
+  graph [rankdir=TB, bgcolor="#ffffff", pad=0.28, nodesep=0.35, ranksep=0.55, fontname="Arial", fontsize=20, fontcolor="#12323b", labelloc=t, label="RowTrellis  |  Access, audit and durable processing"];
+  node [shape=record, style="rounded,filled", color="#99bdb8", fillcolor="#eaf6f3", fontname="Arial", fontsize=12, fontcolor="#12323b", margin="0.14,0.10"];
+  edge [color="#507e83", arrowsize=0.7, fontname="Arial", fontsize=10];
+  accounts [label="{accounts|PK: id}"];
+  auth_sessions [label="{auth_sessions|PK: id}"];
+  workspaces [label="{workspaces|PK: id}"];
+  workspace_members [label="{workspace_members|PK: workspace_id, account_id}"];
+  workspace_invitations [label="{workspace_invitations|PK: id}"];
+  audit_events [label="{audit_events|PK: id}"];
+  suppliers [label="{suppliers|PK: id}"];
+  datasets [label="{datasets|PK: id}"];
+  contract_versions [label="{contract_versions|PK: id}"];
+  submissions [label="{submissions|PK: id}"];
+  job_schedules [label="{job_schedules|PK: id}"];
+  processing_jobs [label="{processing_jobs|PK: id}"];
+  processing_nodes [label="{processing_nodes|PK: id}"];
+  auth_sessions -> accounts;
+  workspace_members -> accounts;
+  workspace_members -> workspaces;
+  workspace_invitations -> accounts [label="2 FKs"];
+  workspace_invitations -> workspaces;
+  audit_events -> workspaces;
+  suppliers -> workspaces;
+  datasets -> suppliers;
+  contract_versions -> datasets;
+  submissions -> datasets;
+  job_schedules -> accounts;
+  job_schedules -> datasets;
+  job_schedules -> workspaces;
+  processing_jobs -> accounts;
+  processing_jobs -> contract_versions;
+  processing_jobs -> datasets;
+  processing_jobs -> job_schedules;
+  processing_jobs -> submissions;
+  processing_jobs -> workspaces;
+}

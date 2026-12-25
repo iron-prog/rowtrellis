@@ -1,0 +1,38 @@
+digraph ER {
+  graph [rankdir=TB, bgcolor="#ffffff", pad=0.28, nodesep=0.35, ranksep=0.55, fontname="Arial", fontsize=20, fontcolor="#12323b", labelloc=t, label="RowTrellis  |  Review, provenance and accepted history"];
+  node [shape=record, style="rounded,filled", color="#99bdb8", fillcolor="#eaf6f3", fontname="Arial", fontsize=12, fontcolor="#12323b", margin="0.14,0.10"];
+  edge [color="#507e83", arrowsize=0.7, fontname="Arial", fontsize=10];
+  datasets [label="{datasets|PK: id}"];
+  submissions [label="{submissions|PK: id}"];
+  normalized_records [label="{normalized_records|PK: submission_id, source_row}"];
+  validation_runs [label="{validation_runs|PK: id}"];
+  comparison_runs [label="{comparison_runs|PK: id}"];
+  comparison_records [label="{comparison_records|PK: comparison_id, record_key}"];
+  comparison_changes [label="{comparison_changes|PK: comparison_id, ordinal}"];
+  approvals [label="{approvals|PK: id}"];
+  snapshots [label="{snapshots|PK: id}"];
+  snapshot_records [label="{snapshot_records|PK: snapshot_id, record_key}"];
+  dataset_heads [label="{dataset_heads|PK: dataset_id}"];
+  submissions -> datasets;
+  submissions -> validation_runs;
+  validation_runs -> datasets;
+  validation_runs -> snapshots;
+  validation_runs -> submissions;
+  comparison_runs -> comparison_runs;
+  comparison_runs -> datasets;
+  comparison_runs -> snapshots [label="2 FKs"];
+  comparison_runs -> validation_runs;
+  comparison_records -> comparison_runs;
+  comparison_changes -> comparison_runs;
+  approvals -> comparison_runs;
+  approvals -> validation_runs [label="2 FKs"];
+  snapshots -> approvals [label="2 FKs"];
+  snapshots -> datasets;
+  snapshots -> snapshots;
+  snapshots -> validation_runs;
+  snapshot_records -> normalized_records;
+  snapshot_records -> snapshots [label="2 FKs"];
+  snapshot_records -> submissions;
+  dataset_heads -> datasets;
+  dataset_heads -> snapshots;
+}

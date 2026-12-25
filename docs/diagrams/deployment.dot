@@ -1,0 +1,37 @@
+digraph Deployment {
+  graph [rankdir=TB, bgcolor="#ffffff", pad=0.25, nodesep=0.38, ranksep=0.57,fontname="Arial",label="RowTrellis  |  Production Compose topology",labelloc=t,fontsize=22,fontcolor="#12323b"];
+  node [shape=box,style="rounded,filled",color="#99bdb8",fillcolor="#eaf6f3",fontname="Arial",fontsize=13,fontcolor="#12323b",margin="0.18,0.12"];
+  edge [color="#507e83",fontname="Arial",fontsize=10,fontcolor="#34555b",arrowsize=0.7];
+  browser [label="Browser / trusted HTTPS ingress"];
+  operator [label="Installation operator\nProvision • backup • recovery"];
+  subgraph cluster_host {
+    label="Single Docker host  |  separate production project";color="#b6cbd1";style=rounded;fontname="Arial";fontsize=14;labeljust=l;
+    web [label="web · nginx TLS + React\n127.0.0.1:8443 (default)"];
+    api [label="api · FastAPI\nRuntime DB role"];
+    worker [label="worker\nRuntime DB role"];
+    scheduler [label="scheduler\nRuntime DB role"];
+    migrate [label="migrate · Alembic\nOne-shot migration owner"];
+    db [shape=cylinder,label="db · PostgreSQL 16\nPrivate database network\npgdata • no published port",fillcolor="#d7f0e8"];
+    files [shape=cylinder,label="files volume\nOriginals",fillcolor="#d7f0e8"];
+    prom [label="Prometheus\n127.0.0.1:9090 (default)\nPersistent metrics volume"];
+    maint [label="maintenance profile\nOperator-controlled backup / restore"];
+    web -> api [label="edge network"];
+    api -> db;
+    worker -> db;
+    scheduler -> db;
+    migrate -> db;
+    api -> files;
+    worker -> files;
+    prom -> api [label="monitoring network\nAuthenticated metrics"];
+    maint -> db;
+    maint -> files;
+    {rank=same; web; prom}
+    {rank=same; api; worker}
+    {rank=same; scheduler; migrate}
+    {rank=same; files; db}
+  }
+  backup [shape=folder,label="Operator-managed backup bundle\nVerified database & originals"];
+  browser -> web [label="HTTPS"];
+  operator -> maint;
+  maint -> backup [label="Backup / fresh target restore"];
+}

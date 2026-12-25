@@ -18,6 +18,7 @@ fi
   uv run --locked ruff check src tests migrations
   uv run --locked ruff format --check src tests migrations
   uv run --locked mypy
+  uv run --locked python ../scripts/generate-data-model.py --check
   if [[ "$mode" == full ]]; then
     uv run --locked pytest --cov=dataguard --cov-report=term-missing --cov-fail-under=90
   else
@@ -32,4 +33,6 @@ fi
   npm test
   npm run build
 )
+python3 scripts/verify-docs.py
+python3 -m unittest discover -s scripts -p test_docs.py
 printf 'RowTrellis checks passed (%s mode; Docker runtime smoke is separate).\n' "$mode"

@@ -224,7 +224,32 @@ def main():
         def screenshot(name_):
             if args.screenshots:
                 args.screenshots.mkdir(parents=True, exist_ok=True)
-                page.screenshot(path=args.screenshots / name_, full_page=True)
+                expect(page.locator(".loading:visible")).to_have_count(
+                    0, timeout=30000
+                )
+
+                page.evaluate("window.scrollTo(0, 0)")
+                page.wait_for_function("window.scrollY === 0")
+
+                if name_ == "comparison.png":
+                    section = page.locator("section.panel").filter(
+                        has=page.get_by_role(
+                            "heading",
+                            name="Comparison result",
+                            exact=True,
+                        )
+                    )
+                    expect(section).to_have_count(1)
+                    section.screenshot(
+                        path=args.screenshots / name_,
+                        animations="disabled",
+                    )
+                else:
+                    page.screenshot(
+                        path=args.screenshots / name_,
+                        full_page=name_ not in {"dashboard.png", "mobile.png"},
+                        animations="disabled",
+                    )
 
         def click(name_, exact=True):
             page.get_by_role("button", name=name_, exact=exact).click()
@@ -280,6 +305,8 @@ def main():
             )
             expect(page.get_by_label("Target Unit price")).to_have_value("price")
             expect(page.get_by_label("Type Unit price")).to_have_value("decimal")
+            if file.name == "inventory-baseline.csv":
+                screenshot("mapping.png")
             click("Upload & stage")
             heading(file.name)
             click("Run validation")
@@ -425,6 +452,7 @@ def main():
         logout()
         login("reviewer")
         review("supplier-inventory.csv")
+        screenshot("validation.png")
         click("Reject submission")
         page.get_by_label("Decision note (required)").fill("Blocking data errors")
         click("Confirm rejection")
@@ -439,6 +467,7 @@ def main():
         ).first.click()
         page.get_by_label("Show accepted row values").check()
         expect(page.get_by_role("table", name="Accepted records")).to_be_visible()
+        screenshot("snapshots.png")
         with page.expect_download() as event:
             click("Download exact JSON")
         downloaded = json.loads(event.value.path().read_bytes())
@@ -453,6 +482,8 @@ def main():
         logout()
 
         login("viewer")
+        expect(page.get_by_role("table", name="Recent submissions").locator("tbody tr")).to_have_count(4)
+        expect(page.get_by_text("Original files", exact=True)).to_be_visible()
         screenshot("dashboard.png")
         open_dataset()
         expect(
@@ -492,6 +523,9 @@ def main():
         assert page.evaluate("document.documentElement.scrollWidth <= innerWidth"), (
             "Mobile page overflow"
         )
+        expect(page.get_by_text(
+            "Original files", exact=True
+        )).to_be_visible()
         screenshot("mobile.png")
         click("Toggle navigation")
         expect(page.get_by_role("navigation", name="Main navigation")).to_be_visible()
