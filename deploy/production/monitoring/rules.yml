@@ -6,7 +6,7 @@ groups:
         for: 1m
         labels: {severity: critical}
         annotations:
-          summary: DataGuard metrics are unavailable
+          summary: RowTrellis metrics are unavailable
       - alert: DataGuardDatabaseUnavailable
         expr: dataguard_database_ready == 0
         for: 1m

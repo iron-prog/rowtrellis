@@ -42,7 +42,7 @@ from dataguard.validation.service import publish_contract, validate_submission, 
 def _parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog="dataguard",
-        description="Local supplier ingestion, validation, comparison and approval",
+        description="RowTrellis supplier ingestion, validation, comparison and approval",
     )
     commands = parser.add_subparsers(dest="command", required=True)
     setup = commands.add_parser("init-dataset", help="Create or retrieve a local dataset")

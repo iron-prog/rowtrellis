@@ -1,6 +1,6 @@
 # Security scope
 
-DataGuard Phase 10 has a separate single-host production deployment candidate.
+RowTrellis Phase 10 has a separate single-host production deployment candidate.
 Do not expose the development stack publicly; complete the production release
 gates before using sensitive customer data. Report vulnerabilities privately to the repository owner; never include
 credentials or customer data in public issues.
@@ -46,7 +46,7 @@ credentials or customer data in public issues.
   mounts distinct credentials, limits container resources and rate-limits requests.
   Operational metrics require a dedicated bearer secret and are not routed through
   the public proxy. Backups include database and verified referenced originals;
-  host-protected backup bytes are not encrypted or signed by DataGuard.
+  host-protected backup bytes are not encrypted or signed by RowTrellis.
 - Remaining release gates: trusted TLS certificate and firewall, encrypted offsite
   backups and recovery testing, configured alert delivery, independent dependency,
   container image and penetration review, load/capacity testing, retention policy,

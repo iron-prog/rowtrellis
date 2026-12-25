@@ -1,6 +1,6 @@
-# DataGuard pilot launch playbook
+# RowTrellis pilot launch playbook
 
-DataGuard 0.10.1 is a self-hosted pilot release candidate, not a claim of
+RowTrellis 0.10.1 is a self-hosted pilot release candidate, not a claim of
 enterprise certification, commercial traction or public availability. Product
 positioning: help teams that receive recurring spreadsheet feeds catch invalid
 data and unexpected changes before those files become an approved baseline.
@@ -15,7 +15,7 @@ workflow rather than industry size:
 - Has a stable item or record identifier and an accountable data owner.
 - Manually checks changes, missing records, duplicates or invalid values.
 - Can start from synthetic or sanitized examples and identify a reviewer.
-- Can host DataGuard privately or agree to an isolated managed pilot after
+- Can host RowTrellis privately or agree to an isolated managed pilot after
   security and deployment requirements have been evaluated.
 
 Do not start with regulated personal/health/payment data or a business requiring
@@ -83,7 +83,7 @@ as a security guarantee.
 | Recovery | Operator demonstrates backup/restore in isolated synthetic environment. |
 | Feedback | Customer confirms whether the process saves manual review time and lists remaining gaps. |
 
-Record these alongside real observed manual time, time using DataGuard, number
+Record these alongside real observed manual time, time using RowTrellis, number
 of genuine findings, and change agreement with the customer's expected
 results. These are measurements to collect, not benchmark or revenue claims.
 Agree on a pilot period, for example two weeks, and limit scope to one or a few
@@ -116,7 +116,7 @@ commercial contracts need the operator's own review and authorization.
 
 A short factual introduction for a potential pilot:
 
-> DataGuard is a self-hosted tool for validating recurring supplier CSV and XLSX
+> RowTrellis is a self-hosted tool for validating recurring supplier CSV and XLSX
 > files before storing a reviewed version. It checks mapped fields and business
 > rules, compares each feed with previous accepted data, and gives reviewers an
 > explicit approval history. I am looking for one team that currently checks

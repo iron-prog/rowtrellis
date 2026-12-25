@@ -1,7 +1,9 @@
+import { BrandMark, PRODUCT_NAME } from './brand';
+
 /** Public, factual product information; no registration form, analytics or real data. */
 export function ProductPage(){
   return <main className="product-page">
-    <header className="product-nav"><a className="product-brand" href="/product"><span className="brand-mark" aria-hidden="true"><i/><i/><i/></span>DataGuard</a><a className="button primary" href="/">Sign in</a></header>
+    <header className="product-nav"><a className="product-brand" href="/product"><BrandMark/>{PRODUCT_NAME}</a><a className="button primary" href="/">Sign in</a></header>
     <div className="product-wrap">
       <section className="product-hero">
         <div>
@@ -31,6 +33,6 @@ export function ProductPage(){
         <div><h3>Supported today</h3><ul><li>CSV and XLSX inputs</li><li>Full and delta comparisons</li><li>Role-based workspace access</li><li>Validation reports, snapshots and audit records</li><li>Self-hosted deployment with backup and monitoring tools</li></ul></div>
       </section>
     </div>
-    <footer className="product-footer"><span>DataGuard · Self-hosted pilot release</span><a href="/">Sign in or activate an invitation</a></footer>
+    <footer className="product-footer"><span>RowTrellis · Self-hosted pilot release</span><a href="/">Sign in or activate an invitation</a></footer>
   </main>;
 }

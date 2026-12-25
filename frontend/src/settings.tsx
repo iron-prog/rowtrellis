@@ -54,7 +54,7 @@ export function AccountSettings({signedOut}:{signedOut:(reason:string)=>void}){
   const [old,setOld]=useState('');const [password,setPassword]=useState('');const [repeat,setRepeat]=useState('');
   const [show,setShow]=useState(false);const action=useAction();
   return <>
-    <Heading title="Account security" description="Manage your local DataGuard identity and sessions."/>
+    <Heading title="Account security" description="Manage your local RowTrellis identity and sessions."/>
     <Section title="Your account"><dl className="facts"><dt>Display name</dt><dd>{account.display_name}</dd><dt>Username</dt><dd>{account.username}</dd><dt>Account UUID</dt><dd className="mono break">{account.account_id}</dd></dl></Section>
     <Section title="Change password" subtitle="A successful password change revokes every session, including this one.">
       <form onSubmit={e=>{e.preventDefault();if(password!==repeat){action.setError('The new passwords do not match.');return;}action.run(signal=>api.json('/auth/password',{method:'POST',signal,body:{old_password:old,new_password:password}}),()=>signedOut('Password changed. Sign in again.'));}}>

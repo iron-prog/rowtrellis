@@ -52,7 +52,7 @@ def create_app(settings: Settings | None = None, *, engine: Engine | None = None
                 db.dispose()
 
     application = FastAPI(
-        title="DataGuard",
+        title="RowTrellis",
         version=__version__,
         lifespan=lifespan,
         docs_url=None if production else "/docs",

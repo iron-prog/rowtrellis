@@ -351,3 +351,33 @@ Docker TLS/image/recovery drill and real Chromium UI download/onboarding smoke
 remain to be run. The Chromium launcher was present but its browser binary was
 not available. No external security certification, public deployment or real
 customer data was involved.
+
+## RowTrellis identity update (0.10.1)
+
+Scope: product naming and presentation, no data model or API contract changes.
+
+- TypeScript check, 41 frontend tests, and production Vite build passed using
+  the installed npm dependencies; all installed lockfile package versions match.
+- Ruff lint/format, strict mypy, and offline uv lock consistency passed.
+- Full OpenAPI comparison with the pre-rebrand release showed identical paths
+  and schemas (51 paths) after normalizing only the product title. Offline
+  migration SQL was byte-for-byte identical, and revision 0008 is unchanged.
+- The native API and jobs demos passed against disposable PostgreSQL, including
+  authenticated full/delta history, tenant and role isolation, session
+  revocation, eight successful jobs and two cancellations. The built frontend
+  served the exact SVG favicon with the image MIME type.
+- Mark SVG and horizontal lockup contain only static vector elements and text;
+  the 1120×264 PNG is a raster export of the lockup. The white primary-action
+  text on deep teal has a calculated contrast ratio of 5.47:1.
+- CI syntax and development Compose configuration validated. Browser acceptance
+  tests now include the visible logo, image decoding, favicon URL and MIME type,
+  public product page, and mobile dashboard/login appearance.
+
+The native checks used the existing Python environment because an offline
+locked dependency installation could not download a missing wheel. The
+installed annotated-types is 0.8.0 versus 0.9.0 in the lockfile. Docker and an
+actual Chromium browser executable are not available in this verification
+environment. The original verification records above are historical; rerun
+the full locked build, Docker and both browser smoke scripts locally and in
+CI before public release. No public deployment or legal brand clearance
+is implied.

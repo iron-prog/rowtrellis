@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { App } from './app';
+import { Brand, BRAND_MARK } from './brand';
 import { ApiClient } from './api';
 import { Datasets, Suppliers } from './catalog';
 import { Overview } from './overview';
@@ -25,6 +26,17 @@ describe('dashboard component markup', () => {
     expect(html.toLowerCase()).toContain('autocomplete="current-password"');
     expect(html).not.toContain('Workspace overview');
     expect(html).not.toContain('access_token');
+  });
+
+  it('renders the same local, decorative mark and product name throughout the signed-out UI', () => {
+    const html = renderToStaticMarkup(<Brand/>);
+    expect(html).toContain('RowTrellis');
+    expect(html).toContain('Validate. Compare. Approve.');
+    expect(html).toContain(`src="${BRAND_MARK}"`);
+    expect(html).toContain('alt=""');
+    const login = renderToStaticMarkup(<App/>);
+    expect(login).toContain('Access your RowTrellis workspace.');
+    expect(login).not.toContain('DataGuard');
   });
 
   it('shows creation controls only for administrators', () => {

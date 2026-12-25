@@ -1,6 +1,6 @@
 # Phase 8: Durable background processing
 
-DataGuard 0.8.0 introduces a PostgreSQL-backed queue, one or more independent
+RowTrellis 0.8.0 introduces a PostgreSQL-backed queue, one or more independent
 workers, recurring dataset schedules and service health monitoring. There is no
 Redis, broker or external task service to install. The Phase 6 synchronous REST
 API and trusted local CLI remain compatible. The Phase 7 dashboard now queues

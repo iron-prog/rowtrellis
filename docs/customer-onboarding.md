@@ -1,6 +1,6 @@
-# DataGuard customer quickstart
+# RowTrellis customer quickstart
 
-DataGuard helps a team validate recurring supplier data, review differences before
+RowTrellis helps a team validate recurring supplier data, review differences before
 acceptance, and retain versioned approved data. This guide assumes the operator
 has installed the service and completed its production release checks. If you
 are exploring the product, use an isolated synthetic demo workspace first.
@@ -151,7 +151,7 @@ the evidence passed. A blocked file cannot establish accepted history.
 When complete, review Snapshot history to confirm version 1, expected record
 count and correct audit attribution. Use subsequent full or delta feeds as
 appropriate to test historical detection. The customer decides which data
-is trustworthy; DataGuard provides evidence and enforcement, not an
+is trustworthy; RowTrellis provides evidence and enforcement, not an
 independent guarantee of data correctness.
 
 ## 7. Troubleshooting

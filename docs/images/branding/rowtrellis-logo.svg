@@ -1,0 +1,27 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="560" height="132" viewBox="0 0 560 132" role="img" aria-labelledby="title">
+  <title id="title">RowTrellis — Validate. Compare. Approve.</title>
+  <rect width="560" height="132" rx="18" fill="#F0F9F8"/>
+  <g transform="translate(22 18) scale(1.5)">
+  <rect width="64" height="64" rx="13" fill="#102A36"/>
+  <g fill="none" stroke-linecap="round" stroke-linejoin="round" stroke-width="4.5">
+    <path stroke="#45C7AD" d="M13 15H51"/>
+    <path stroke="#F0F9F8" d="M13 31H43Q51 31 51 23V15"/>
+    <path stroke="#45C7AD" d="M13 47H30L39 51L53 36"/>
+  </g>
+  <g fill="#45C7AD">
+    <circle cx="13" cy="15" r="4.6"/>
+    <circle cx="30" cy="15" r="4.6"/>
+    <circle cx="51" cy="15" r="4.6"/>
+    <circle cx="13" cy="47" r="4.6"/>
+    <circle cx="30" cy="47" r="4.6"/>
+  </g>
+  <g fill="#F0F9F8">
+    <circle cx="13" cy="31" r="4.6"/>
+    <circle cx="30" cy="31" r="4.6"/>
+  </g>
+  </g>
+  <g fill="#102A36" font-family="DejaVu Sans, Arial, sans-serif">
+    <text x="139" y="65" font-size="45" font-weight="700" letter-spacing="-1.7">RowTrellis</text>
+    <text x="141" y="94" font-size="19" fill="#0B615B">Validate. Compare. Approve.</text>
+  </g>
+</svg>

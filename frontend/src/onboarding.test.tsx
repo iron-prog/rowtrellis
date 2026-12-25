@@ -34,6 +34,9 @@ describe('customer setup',()=>{
   it('public product page renders only illustrative data and sign-in access',()=>{
     const html=renderToStaticMarkup(<ProductPage/>);
     expect(html).toContain('Synthetic example');
+    expect(html).toContain('RowTrellis');
+    expect(html).toContain('src="/brand/rowtrellis-mark.svg"');
+    expect(html).not.toContain('DataGuard');
     expect(html).toContain('href="/"');
     expect(html).toContain('invitation-based');
     expect(html).not.toContain('<form');

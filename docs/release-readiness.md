@@ -64,8 +64,8 @@ performance tradeoff, not an O(page-size) read guarantee.
   scan the actual built images. Dependency SBOMs are not full image SBOMs.
 - [ ] Make a demo video/screenshots using synthetic inventory and show the
   full approval workflow. Publish only factual feature and test claims.
-- [ ] Check repository/product name, domain and trademark availability;
-  DataGuard is a working name.
+- [ ] Complete domain and trademark availability checks for the RowTrellis
+  identity before commercial launch; the visual rebrand is not legal clearance.
 
 ## Before any real customer data
 

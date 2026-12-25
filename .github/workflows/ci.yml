@@ -1,4 +1,4 @@
-name: DataGuard CI
+name: RowTrellis CI
 
 on:
   push:
@@ -96,7 +96,10 @@ jobs:
           done
           python -c "import json; assert json.load(open('/tmp/dataguard-ready.json'))['status'] == 'ok'"
           curl --fail --silent http://127.0.0.1:8000/health/live
-          curl --fail --silent http://127.0.0.1:8080/ | grep -q 'DataGuard'
+          curl --fail --silent http://127.0.0.1:8080/ | grep -q 'RowTrellis'
+          curl --fail --silent http://127.0.0.1:8080/brand/rowtrellis-mark.svg -o /tmp/rowtrellis-mark.svg
+          cmp frontend/public/brand/rowtrellis-mark.svg /tmp/rowtrellis-mark.svg
+          curl --fail --silent http://127.0.0.1:8000/openapi.json | python -c 'import json,sys; assert json.load(sys.stdin)["info"]["title"] == "RowTrellis"'
           docker compose exec -T db psql -U dataguard -d dataguard -tAc 'SELECT version_num FROM alembic_version' | grep -Fx '20261224_0008'
       - name: Verify synthetic CSV ingestion and business validation
         run: |

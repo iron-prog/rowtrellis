@@ -1,15 +1,22 @@
-# DataGuard
+# RowTrellis
 
-**Catch supplier data problems before they become business data problems.**
+<img src="frontend/public/brand/rowtrellis-mark.svg" alt="" width="76" height="76" />
 
-DataGuard is a self-hosted supplier spreadsheet quality and approval platform.
+**Validate. Compare. Approve.**
+
+Catch supplier data problems before they become business data problems.
+
+RowTrellis is a self-hosted supplier spreadsheet quality and approval platform.
 It gives inventory and operations teams a controlled way to validate incoming
 CSV/XLSX files, see changes against the last accepted dataset, resolve issues,
 and publish a verified version for downstream use.
 
 **Current version:** 0.10.1 — pilot release candidate. Not a hosted service or a
-claim of independently audited production readiness. DataGuard remains a working
-name pending availability checks.
+claim of independently audited production readiness.
+
+RowTrellis is the product name previously used as DataGuard during development.
+Upgrade existing installations without renaming their database, Compose project,
+volumes or CLI. See [branding and upgrade compatibility](docs/branding.md).
 
 ## What you can do
 
@@ -60,7 +67,7 @@ curl -f http://127.0.0.1:8080/api/health/processing
 
 Open http://127.0.0.1:8080 for the customer dashboard and http://127.0.0.1:8000/docs for the interactive REST API. The one-shot `migrate` service must complete successfully before the API, worker and scheduler start. The API is ready only when the database reports exactly the expected migration revision. If it isn't ready, inspect `docker compose logs migrate api db`. Port overrides are in `.env.example`.
 
-Sign in with your existing provisioned DataGuard username and password. Use the workspace selector to manage suppliers, datasets, contracts, uploads, validation reports, comparisons, approval decisions, snapshot history, members and audit events according to your role. See [the dashboard guide](docs/dashboard.md) for a complete walkthrough and browser smoke test.
+Sign in with your existing provisioned RowTrellis username and password. Use the workspace selector to manage suppliers, datasets, contracts, uploads, validation reports, comparisons, approval decisions, snapshot history, members and audit events according to your role. See [the dashboard guide](docs/dashboard.md) for a complete walkthrough and browser smoke test.
 
 Long-running uploads, validation, comparison and approval now use durable background jobs. Open **Jobs** to monitor work, cancel unclaimed jobs or configure recurring validation and comparison schedules as an administrator. Schedules never accept snapshots automatically. For a synthetic end-to-end test, run `python3 scripts/demo-jobs.py --restart-worker` (omit the option when other local jobs are running). See [background processing and operations](docs/processing.md).
 
@@ -159,7 +166,7 @@ For native development, run the equivalent commands with `uv run --locked datagu
 - CSV: UTF-8 with optional BOM, comma delimiter, header on the first physical row. Quoted fields may span lines; diagnostics use the record's starting physical line.
 - XLSX: header on worksheet row 1; if the workbook has multiple sheets, include its exact name as `"sheet"` in the mapping JSON. Macros and external links are unsupported. Mapping references trimmed, case-sensitive, distinct text headers; every mapped header must exist. Unmapped headers are reported.
 - Each mapping entry has `source`, `target`, `kind` (string, integer, decimal, date, boolean), and optional `nullable` (false by default). Duplicate sources or targets are rejected.
-- Strings preserve exact nonblank text, including leading zeros and whitespace. Numeric XLSX identifiers are flagged rather than guessed from display formats. Integers are signed 64-bit; decimals are fixed-point JSON strings (up to 38 digits and 12 decimal places); dates use ISO YYYY-MM-DD or Excel date cells; booleans accept true/false or 1/0. Excel numeric cells may already have been rounded by the spreadsheet application; DataGuard cannot recover lost digits.
+- Strings preserve exact nonblank text, including leading zeros and whitespace. Numeric XLSX identifiers are flagged rather than guessed from display formats. Integers are signed 64-bit; decimals are fixed-point JSON strings (up to 38 digits and 12 decimal places); dates use ISO YYYY-MM-DD or Excel date cells; booleans accept true/false or 1/0. Excel numeric cells may already have been rounded by the spreadsheet application; RowTrellis cannot recover lost digits.
 - Mapped XLSX formulas and Excel error cells produce findings, never evaluated values. CSV values are treated as literal text; any future spreadsheet export must handle formula injection separately.
 - Bounds: 10 MiB source, 25,000 scanned data rows, 256 columns, 500,000 table cells, 32,768 characters per cell, 20 million expanded text characters. XLSX ZIP entries and expanded size are capped at 512 and 80 MiB; parsing uses protected XML and never extracts files.
 - Structural errors reject the entire input; row conversion errors are staged as null plus field-level findings. Reports omit normalized values by default. These are conversion findings rather than business validation/approval decisions.

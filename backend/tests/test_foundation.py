@@ -17,6 +17,13 @@ def test_version():
     assert SCHEMA_REVISION == "20261224_0008"
 
 
+def test_public_openapi_uses_product_name_without_changing_api_version():
+    with TestClient(create_app(Settings(), engine=MagicMock())) as client:
+        info = client.get("/openapi.json").json()["info"]
+        assert info["title"] == "RowTrellis"
+        assert info["version"] == "0.10.1"
+
+
 def test_url_safe_password():
     settings = Settings(db_password=SecretStr("x@y:/?%"), db_name="test")
     url = settings.sqlalchemy_url()

@@ -1,6 +1,6 @@
 # Phase 6 — authenticated REST API
 
-DataGuard exposes a versioned JSON REST interface over the existing synchronous
+RowTrellis exposes a versioned JSON REST interface over the existing synchronous
 business engines. The direct development URL is `http://127.0.0.1:8000/v1`;
 nginx proxies `http://127.0.0.1:8080/api/v1`. Both are loopback only. Open
 `http://127.0.0.1:8000/docs` for the OpenAPI schema and Swagger UI.

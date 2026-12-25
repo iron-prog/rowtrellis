@@ -32,4 +32,4 @@ fi
   npm test
   npm run build
 )
-printf 'DataGuard checks passed (%s mode; Docker runtime smoke is separate).\n' "$mode"
+printf 'RowTrellis checks passed (%s mode; Docker runtime smoke is separate).\n' "$mode"

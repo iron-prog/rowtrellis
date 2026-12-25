@@ -12,9 +12,9 @@ import { Jobs } from './jobs';
 import { Activation } from './enrollment';
 import { Onboarding } from './onboarding';
 import { ProductPage } from './product';
+import { Brand } from './brand';
 
 const publicApi=new ApiClient();
-function Brand(){return <div className="brand"><div className="brand-mark" aria-hidden="true"><i/><i/><i/></div><div>DataGuard<span>Data quality workspace</span></div></div>;}
 function Login({onLogin,reason}:{onLogin:(s:Session)=>void;reason:string}){
   const [username,setUsername]=useState('');const [password,setPassword]=useState('');
   const action=useAction();
@@ -33,7 +33,7 @@ function Login({onLogin,reason}:{onLogin:(s:Session)=>void;reason:string}){
     </div><div className="login-footer">Self-hosted · Workspace-scoped access</div></aside>
     <div className="login-main"><div className="login-form"><div className="login-mobile-brand"><Brand/></div>
       {activate?<Activation back={()=>setActivate(false)} activated={name=>{setUsername(name);setPassword('');setActivationNotice('Account activated. Sign in with your chosen password.');setActivate(false);}}/>:<>
-      <h1>Sign in</h1><p>Access your DataGuard workspace.</p>
+      <h1>Sign in</h1><p>Access your RowTrellis workspace.</p>
       {activationNotice&&<Notice tone="success">{activationNotice}</Notice>}
       {reason&&<Notice>{reason}</Notice>}
       <form onSubmit={e=>{e.preventDefault();action.run(signal=>publicApi.json<Session>('/auth/login',{method:'POST',signal,body:{username:username.trim(),password}}),session=>{setPassword('');onLogin(session);});}}>
@@ -41,7 +41,7 @@ function Login({onLogin,reason}:{onLogin:(s:Session)=>void;reason:string}){
         <Field label="Password"><input required maxLength={128} type="password" autoComplete="current-password" value={password} onChange={e=>setPassword(e.target.value)} disabled={action.busy} placeholder="Your password"/></Field>
         <ErrorBox error={action.error}/><Button kind="primary" type="submit" disabled={action.busy||!username.trim()||!password}>{action.busy?'Signing in…':'Sign in'}</Button>
       </form><p className="login-help">Have a private invitation code?</p><Button kind="ghost" onClick={()=>{setPassword('');setActivationNotice('');action.clear();setActivate(true);}} disabled={action.busy}>Activate invitation</Button>
-      <p className="login-help">Need access? Contact your DataGuard administrator. <a href="/product">About DataGuard</a></p></>}
+      <p className="login-help">Need access? Contact your RowTrellis administrator. <a href="/product">About RowTrellis</a></p></>}
     </div></div>
   </main>;
 }

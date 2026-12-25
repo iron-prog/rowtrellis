@@ -44,7 +44,7 @@ export class ApiClient {
     } catch (error) {
       if (error instanceof ApiError || options.signal?.aborted) throw error;
       if (timeout.signal.aborted) throw new ApiError(0, 'timeout', 'Request timed out. Refresh the data before retrying a write.');
-      throw new ApiError(0, 'network', 'Could not reach DataGuard. Check the connection; refresh before retrying a write.');
+      throw new ApiError(0, 'network', 'Could not reach RowTrellis. Check the connection; refresh before retrying a write.');
     } finally { clearTimeout(id); }
   }
   async get<T>(path: string, signal?: AbortSignal): Promise<T> {

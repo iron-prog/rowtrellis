@@ -2,6 +2,10 @@
 
 ## 0.10.1 — release-readiness candidate
 
+- Introduce the RowTrellis product identity, shared dashboard logo, favicon,
+  and updated customer and operator documentation. Existing runtime identifiers
+  and stored data remain compatible.
+
 - Reject ambiguous JSON, including duplicate keys and non-finite numbers, at
   REST and CLI document boundaries.
 - Apply transactional logical workspace limits to API and worker data growth,

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Run the real DataGuard dashboard in Chromium against a local API.
+"""Run the real RowTrellis dashboard in Chromium against a local API.
 
 Install the optional QA dependency in an isolated environment:
   python -m pip install playwright==1.62.0
@@ -192,6 +192,35 @@ def main():
         page.on("pageerror", lambda error: errors.append(str(error)))
         page.goto(url)
 
+        def check_brand():
+            expect(page).to_have_title("RowTrellis · Workspace")
+            mark = page.locator(".brand-mark:visible").first
+            expect(mark).to_be_visible()
+            mark.evaluate(
+                "(img) => img.decode()"
+            )
+            assert mark.evaluate("(img) => img.complete && img.naturalWidth > 0")
+            assert mark.get_attribute("src") == "/brand/rowtrellis-mark.svg"
+            assert mark.get_attribute("alt") == ""
+            assert "RowTrellis" in page.locator("body").inner_text()
+            assert "DataGuard" not in page.locator("body").inner_text()
+            icon = page.locator('link[rel="icon"]').get_attribute("href")
+            assert icon == "/brand/rowtrellis-mark.svg"
+            response = page.request.get(url.rstrip("/") + icon)
+            assert response.ok and "image/svg+xml" in response.headers["content-type"]
+            assert "<svg" in response.text()
+
+        check_brand()
+        page.goto(url.rstrip("/") + "/product")
+        expect(page.get_by_role("link", name="RowTrellis", exact=True)).to_be_visible()
+        check_brand()
+        page.set_viewport_size({"width": 390, "height": 844})
+        check_brand()
+        assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")
+        page.set_viewport_size({"width": 1440, "height": 1000})
+        page.goto(url)
+        check_brand()
+
         def screenshot(name_):
             if args.screenshots:
                 args.screenshots.mkdir(parents=True, exist_ok=True)
@@ -293,6 +322,7 @@ def main():
         login("admin")
         page.get_by_label("Workspace", exact=True).select_option(workspace)
         heading("Workspace overview")
+        check_brand()
         nav("Members")
         for role in ("contributor", "reviewer", "viewer"):
             page.get_by_label("Account UUID").fill(users[role][2])
@@ -465,7 +495,9 @@ def main():
         screenshot("mobile.png")
         click("Toggle navigation")
         expect(page.get_by_role("navigation", name="Main navigation")).to_be_visible()
+        check_brand()
         logout()
+        check_brand()
         assert page.evaluate(
             "localStorage.length === 0 && sessionStorage.length === 0"
         ), "Credentials persisted in browser storage"
@@ -492,6 +524,7 @@ def main():
                     "viewer read-only",
                     "durable background job history",
                     "viewer schedule denial and admin configuration",
+                    "logo, favicon, public page and mobile branding",
                     "mobile layout",
                     "logout",
                     "no browser storage",

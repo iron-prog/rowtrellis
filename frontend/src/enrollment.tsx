@@ -16,7 +16,7 @@ export function Activation({back, activated}: {back: () => void; activated: (use
   const action = useAction();
   return <>
     <h1>Activate your account</h1>
-    <p>Use the private invitation code provided by your DataGuard administrator. Choose your own password.</p>
+    <p>Use the private invitation code provided by your RowTrellis administrator. Choose your own password.</p>
     <form onSubmit={e => {
       e.preventDefault();
       if (!validCode(code) || password.length < 15 || password.length > 128 || password !== repeat) {

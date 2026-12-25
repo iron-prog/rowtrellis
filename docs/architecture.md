@@ -1,4 +1,4 @@
-# DataGuard architecture
+# RowTrellis architecture
 
 ## Decisions
 
